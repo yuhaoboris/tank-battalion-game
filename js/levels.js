@@ -1,27 +1,12 @@
 import { GRID_SIZE, TERRAIN } from "./constants.js";
-
-// Metatile data is expressed on the original 13×13 grid. Values follow the
-// documented Battle City categories; rendering is original Canvas artwork.
-const STAGE_1 = [
-  [13,13,13,13,13,13,13,13,13,13,13,13,13],
-  [13,4,13,4,13,4,13,4,13,4,13,4,13],
-  [13,4,13,4,13,4,13,4,13,4,13,4,13],
-  [13,4,13,4,13,4,9,4,13,4,13,4,13],
-  [13,4,13,4,13,3,13,3,13,4,13,4,13],
-  [13,3,13,3,13,1,13,1,13,3,13,3,13],
-  [1,13,1,1,13,3,13,3,13,1,1,13,1],
-  [8,13,3,3,13,1,13,1,13,3,3,13,8],
-  [13,1,13,1,13,4,4,4,13,1,13,1,13],
-  [13,4,13,4,13,4,13,4,13,4,13,4,13],
-  [13,4,13,4,13,3,13,3,13,4,13,4,13],
-  [13,4,13,4,13,13,13,13,13,4,13,4,13],
-  [13,13,13,13,13,13,13,13,13,13,13,13,13],
-];
+import { LEVEL_DATA } from "./level-data.js";
 
 const BRICK_MASKS = [0b1010, 0b1100, 0b0101, 0b0011, 0b1111];
 const STEEL_MASKS = [0b1010, 0b1100, 0b0101, 0b0011, 0b1111];
 
-export const LEVELS = [STAGE_1];
+export const LEVELS = LEVEL_DATA.map((stage) =>
+  stage.map((row) => [...row].map((value) => Number.parseInt(value, 16))),
+);
 
 export function expandLevel(stageNumber = 1) {
   const source = LEVELS[(stageNumber - 1) % LEVELS.length];

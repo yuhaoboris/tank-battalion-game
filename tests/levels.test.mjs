@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { GRID_SIZE, TERRAIN } from "../js/constants.js";
-import { countTerrain, expandLevel } from "../js/levels.js";
+import { LEVELS, countTerrain, expandLevel } from "../js/levels.js";
 
 test("stage data expands from 13×13 metatiles to a 26×26 collision grid", () => {
   const grid = expandLevel(1);
@@ -28,4 +28,19 @@ test("each level expansion returns an independent mutable grid", () => {
   const second = expandLevel(1);
   first[0][0] = TERRAIN.WATER;
   assert.equal(second[0][0], TERRAIN.EMPTY);
+});
+
+test("all 35 original stage layouts decode to valid terrain", () => {
+  assert.equal(LEVELS.length, 35);
+  const totals = new Map();
+  for (let stage = 1; stage <= 35; stage += 1) {
+    const grid = expandLevel(stage);
+    assert.equal(grid.length, 26);
+    for (const terrain of Object.values(TERRAIN)) {
+      totals.set(terrain, (totals.get(terrain) || 0) + countTerrain(grid, terrain));
+    }
+  }
+  assert.ok(totals.get(TERRAIN.WATER) > 0);
+  assert.ok(totals.get(TERRAIN.FOREST) > 0);
+  assert.ok(totals.get(TERRAIN.ICE) > 0);
 });

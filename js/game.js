@@ -12,7 +12,14 @@ import {
   VIEW_HEIGHT,
   VIEW_WIDTH,
 } from "./constants.js";
-import { countTerrain, expandLevel } from "./levels.js";
+import {
+  ENEMY_SPECS,
+  ENEMY_TYPES,
+  POWER_UP_CARRIER_INDICES,
+  POWER_UP_TYPES,
+  enemySequenceForStage,
+} from "./enemies.js";
+import { countTerrain, expandLevel, installBaseWall } from "./levels.js";
 
 const canvas = document.querySelector("#game");
 const statusNode = document.querySelector("#game-status");
@@ -68,10 +75,15 @@ class BattleCityGame {
     this.bullets = [];
     this.effects = [];
     this.remainingToSpawn = 20;
+    this.enemyQueue = enemySequenceForStage(1);
     this.kills = [0, 0, 0, 0];
     this.enemySequence = 0;
     this.spawnCursor = 0;
     this.spawnCooldown = 0;
+    this.powerUp = null;
+    this.freezeTimer = 0;
+    this.shovelTimer = 0;
+    this.bonusLifeAwarded = false;
     this.random = seededRandom(1985);
     this.controls = new Set();
     this.controlOrder = [];
@@ -101,6 +113,7 @@ class BattleCityGame {
       fireCooldown: 0,
       power,
       sliding: false,
+      slideTimer: 0,
     };
   }
 
@@ -214,6 +227,7 @@ class BattleCityGame {
     this.score = 0;
     this.lives = 3;
     this.stage = 1;
+    this.bonusLifeAwarded = false;
     this.player = this.createPlayer(0);
     this.beginStage();
   }
@@ -226,10 +240,14 @@ class BattleCityGame {
     this.bullets = [];
     this.effects = [];
     this.remainingToSpawn = 20;
+    this.enemyQueue = enemySequenceForStage(this.stage);
     this.kills = [0, 0, 0, 0];
     this.enemySequence = 0;
     this.spawnCursor = 0;
     this.spawnCooldown = 0.15;
+    this.powerUp = null;
+    this.freezeTimer = 0;
+    this.shovelTimer = 0;
     this.baseAlive = true;
     this.random = seededRandom(1985 + this.stage * 97);
     this.state = "stageIntro";
@@ -275,6 +293,7 @@ class BattleCityGame {
     }
 
     this.updatePlayer(delta);
+    this.updatePowerUp(delta);
     this.updateEnemySpawns(delta);
     this.updateEnemies(delta);
     this.updateBullets(delta);
@@ -309,14 +328,115 @@ class BattleCityGame {
     const movement = this.controlOrder.at(-1);
     if (movement && CONTROL_DIR.has(movement)) {
       this.moveTank(player, CONTROL_DIR.get(movement), player.speed * delta);
+      player.sliding = this.isTankOnIce(player);
+      player.slideTimer = player.sliding ? 0.36 : 0;
+    } else if (player.slideTimer > 0) {
+      player.slideTimer -= delta;
+      if (!this.moveTank(player, player.dir, player.speed * delta)) player.slideTimer = 0;
     } else {
+      player.sliding = false;
       this.snapTank(player);
     }
 
     if (this.controls.has("fire")) this.fire(player);
   }
 
+  isTankOnIce(tank) {
+    const centerX = clamp(Math.floor((tank.x + 8) / CELL), 0, GRID_SIZE - 1);
+    const centerY = clamp(Math.floor((tank.y + 8) / CELL), 0, GRID_SIZE - 1);
+    return this.grid[centerY][centerX] === TERRAIN.ICE;
+  }
+
+  updatePowerUp(delta) {
+    this.freezeTimer = Math.max(0, this.freezeTimer - delta);
+    if (this.shovelTimer > 0) {
+      this.shovelTimer = Math.max(0, this.shovelTimer - delta);
+      if (this.shovelTimer === 0) installBaseWall(this.grid, TERRAIN.BRICK);
+    }
+
+    if (!this.powerUp) return;
+    this.powerUp.timer -= delta;
+    if (this.powerUp.timer <= 0) {
+      this.powerUp = null;
+      return;
+    }
+    if (this.player.alive && overlap(this.tankRect(this.player), {
+      x: this.powerUp.x,
+      y: this.powerUp.y,
+      w: 16,
+      h: 16,
+    })) {
+      this.collectPowerUp(this.powerUp.type);
+      this.addImpact(this.powerUp.x + 8, this.powerUp.y + 8, "small");
+      this.powerUp = null;
+    }
+  }
+
+  spawnPowerUp() {
+    const positions = [
+      [2, 2], [8, 2], [14, 2], [20, 2],
+      [4, 7], [10, 7], [16, 7], [22, 7],
+      [2, 13], [8, 13], [14, 13], [20, 13],
+      [4, 19], [10, 19], [16, 19], [22, 19],
+    ];
+    const start = Math.floor(this.random() * positions.length);
+    let selected = [12, 12];
+    for (let offset = 0; offset < positions.length; offset += 1) {
+      const position = positions[(start + offset) % positions.length];
+      const [col, row] = position;
+      const cells = [
+        this.grid[row]?.[col], this.grid[row]?.[col + 1],
+        this.grid[row + 1]?.[col], this.grid[row + 1]?.[col + 1],
+      ];
+      if (cells.every((terrain) => ![TERRAIN.BRICK, TERRAIN.STEEL, TERRAIN.WATER].includes(terrain))) {
+        selected = position;
+        break;
+      }
+    }
+    this.powerUp = {
+      type: POWER_UP_TYPES[Math.floor(this.random() * POWER_UP_TYPES.length)],
+      x: selected[0] * CELL,
+      y: selected[1] * CELL,
+      timer: 12,
+    };
+  }
+
+  collectPowerUp(type) {
+    this.addScore(500);
+    if (type === "grenade") {
+      for (const enemy of this.enemies) {
+        if (enemy.dead || !enemy.alive) continue;
+        enemy.dead = true;
+        enemy.alive = false;
+        this.addImpact(enemy.x + 8, enemy.y + 8, "large");
+      }
+    } else if (type === "helmet") {
+      this.player.shieldTimer = 10;
+    } else if (type === "shovel") {
+      this.shovelTimer = 12;
+      installBaseWall(this.grid, TERRAIN.STEEL);
+    } else if (type === "star") {
+      this.player.power = Math.min(3, this.player.power + 1);
+    } else if (type === "tank") {
+      this.lives += 1;
+    } else if (type === "clock") {
+      this.freezeTimer = 10;
+    }
+    this.updateDomState(true);
+  }
+
+  addScore(points) {
+    const previous = this.score;
+    this.score += points;
+    this.highScore = Math.max(this.highScore, this.score);
+    if (!this.bonusLifeAwarded && previous < 20000 && this.score >= 20000) {
+      this.bonusLifeAwarded = true;
+      this.lives += 1;
+    }
+  }
+
   updateEnemySpawns(delta) {
+    if (this.freezeTimer > 0) return;
     if (this.remainingToSpawn <= 0 || this.enemies.length >= 4) return;
     this.spawnCooldown -= delta;
     if (this.spawnCooldown <= 0) {
@@ -333,18 +453,25 @@ class BattleCityGame {
       const blocked = this.enemies.some((enemy) => enemy.alive && overlap(candidate, this.tankRect(enemy)));
       if (blocked || (this.player.alive && overlap(candidate, this.tankRect(this.player)))) continue;
 
+      const sequenceIndex = this.enemySequence;
+      const type = this.enemyQueue[sequenceIndex] || "basic";
+      const spec = ENEMY_SPECS[type];
       const enemy = {
         id: `enemy-${this.enemySequence}`,
         team: "enemy",
-        type: "basic",
-        typeIndex: 0,
+        type,
+        typeIndex: ENEMY_TYPES.indexOf(type),
         x,
         y: 0,
         dir: DIR.DOWN,
-        speed: 30,
+        speed: spec.speed,
         alive: true,
         dead: false,
-        hp: 1,
+        hp: spec.hp,
+        maxHp: spec.hp,
+        scoreValue: spec.score,
+        bulletSpeed: spec.bulletSpeed,
+        powerUpCarrier: POWER_UP_CARRIER_INDICES.includes(sequenceIndex),
         spawnTimer: 0.72,
         shieldTimer: 0,
         fireCooldown: 0.8 + this.random(),
@@ -368,6 +495,8 @@ class BattleCityGame {
         enemy.spawnTimer -= delta;
         continue;
       }
+
+      if (this.freezeTimer > 0) continue;
 
       enemy.fireCooldown -= delta;
       enemy.aiTimer -= delta;
@@ -491,7 +620,7 @@ class BattleCityGame {
       x: tank.x + 8 + vector.x * 10,
       y: tank.y + 8 + vector.y * 10,
       dir: tank.dir,
-      speed: tank.team === "player" ? (tank.power >= 1 ? 190 : 135) : 105,
+      speed: tank.team === "player" ? (tank.power >= 1 ? 190 : 135) : tank.bulletSpeed,
       power: tank.power,
       dead: false,
     });
@@ -573,6 +702,10 @@ class BattleCityGame {
   }
 
   hitEnemy(enemy) {
+    if (enemy.powerUpCarrier) {
+      enemy.powerUpCarrier = false;
+      this.spawnPowerUp();
+    }
     enemy.hp -= 1;
     if (enemy.hp > 0) {
       this.addImpact(enemy.x + 8, enemy.y + 8, "small");
@@ -581,8 +714,7 @@ class BattleCityGame {
     enemy.dead = true;
     enemy.alive = false;
     this.kills[enemy.typeIndex] += 1;
-    this.score += 100;
-    this.highScore = Math.max(this.highScore, this.score);
+    this.addScore(enemy.scoreValue);
     this.addImpact(enemy.x + 8, enemy.y + 8, "large");
   }
 
@@ -678,6 +810,7 @@ class BattleCityGame {
     this.drawBase();
     if (this.player.alive) this.drawTankSprite(this.player);
     for (const enemy of this.enemies) if (enemy.alive) this.drawTankSprite(enemy);
+    if (this.powerUp) this.drawPowerUp(this.powerUp);
     for (const bullet of this.bullets) if (!bullet.dead) this.drawBullet(bullet);
     for (const effect of this.effects) this.drawEffect(effect);
 
@@ -757,9 +890,31 @@ class BattleCityGame {
     }
 
     const isPlayer = tank.team === "player";
-    const primary = isPlayer ? COLORS.yellow : COLORS.gray;
-    const highlight = isPlayer ? COLORS.yellowLight : COLORS.white;
-    const dark = isPlayer ? "#a84800" : COLORS.grayDark;
+    let primary = isPlayer ? COLORS.yellow : COLORS.gray;
+    let highlight = isPlayer ? COLORS.yellowLight : COLORS.white;
+    let dark = isPlayer ? "#a84800" : COLORS.grayDark;
+    if (!isPlayer && tank.type === "fast") {
+      primary = COLORS.white;
+      highlight = COLORS.gray;
+      dark = COLORS.grayDark;
+    } else if (!isPlayer && tank.type === "power") {
+      primary = "#d8d8d8";
+      highlight = COLORS.white;
+      dark = "#705030";
+    } else if (!isPlayer && tank.type === "armor") {
+      const armorPalette = {
+        4: [COLORS.green, COLORS.greenLight, "#004000"],
+        3: [COLORS.yellow, COLORS.yellowLight, "#985000"],
+        2: [COLORS.gray, COLORS.white, COLORS.grayDark],
+        1: [COLORS.orange, COLORS.orangeLight, "#701800"],
+      };
+      [primary, highlight, dark] = armorPalette[tank.hp] || armorPalette[1];
+    }
+    if (!isPlayer && tank.powerUpCarrier && (this.frame >> 3) % 2 === 0) {
+      primary = COLORS.red;
+      highlight = COLORS.white;
+      dark = COLORS.orange;
+    }
     const angle = [0, Math.PI / 2, Math.PI, -Math.PI / 2][tank.dir];
 
     ctx.save();
@@ -774,11 +929,26 @@ class BattleCityGame {
       ctx.fillRect(-6, mark, 2, 2);
       ctx.fillRect(5, mark, 2, 2);
     }
-    ctx.fillRect(-4, -5, 9, 11);
-    ctx.fillRect(-2, -8, 4, 6);
-    ctx.fillStyle = highlight;
-    ctx.fillRect(-2, -4, 3, 3);
-    ctx.fillRect(-3, 1, 2, 3);
+    if (!isPlayer && tank.type === "fast") {
+      ctx.fillRect(-3, -6, 7, 12);
+      ctx.fillRect(-1, -8, 3, 5);
+      ctx.fillStyle = highlight;
+      ctx.fillRect(-1, -5, 2, 4);
+      ctx.fillRect(-2, 2, 4, 2);
+    } else if (!isPlayer && tank.type === "armor") {
+      ctx.fillRect(-5, -5, 11, 11);
+      ctx.fillRect(-2, -8, 5, 6);
+      ctx.fillStyle = highlight;
+      ctx.fillRect(-3, -4, 6, 3);
+      ctx.fillRect(-4, 2, 3, 3);
+      ctx.fillRect(2, 2, 3, 3);
+    } else {
+      ctx.fillRect(-4, -5, 9, 11);
+      ctx.fillRect(-2, -8, tank.type === "power" ? 5 : 4, tank.type === "power" ? 7 : 6);
+      ctx.fillStyle = highlight;
+      ctx.fillRect(-2, -4, 3, 3);
+      ctx.fillRect(-3, 1, 2, 3);
+    }
     ctx.fillStyle = COLORS.black;
     ctx.fillRect(1, 2, 2, 2);
     ctx.restore();
@@ -800,6 +970,50 @@ class BattleCityGame {
     else ctx.fillRect(x - 2, y - 1, 5, 3);
     ctx.fillStyle = COLORS.yellow;
     ctx.fillRect(x, y, 1, 1);
+  }
+
+  drawPowerUp(powerUp) {
+    const ctx = this.ctx;
+    const x = Math.round(FIELD_X + powerUp.x);
+    const y = Math.round(FIELD_Y + powerUp.y);
+    const blink = powerUp.timer < 3 && (this.frame >> 3) % 2 === 0;
+    if (blink) return;
+    ctx.fillStyle = COLORS.white;
+    ctx.fillRect(x, y, 16, 16);
+    ctx.fillStyle = COLORS.red;
+    ctx.fillRect(x + 2, y + 2, 12, 12);
+    ctx.fillStyle = COLORS.white;
+
+    if (powerUp.type === "grenade") {
+      ctx.fillRect(x + 5, y + 6, 7, 6);
+      ctx.fillRect(x + 7, y + 4, 4, 3);
+      ctx.fillRect(x + 10, y + 3, 3, 2);
+    } else if (powerUp.type === "helmet") {
+      ctx.fillRect(x + 4, y + 5, 8, 2);
+      ctx.fillRect(x + 3, y + 7, 10, 4);
+      ctx.fillStyle = COLORS.red;
+      ctx.fillRect(x + 5, y + 8, 6, 3);
+    } else if (powerUp.type === "shovel") {
+      ctx.fillRect(x + 7, y + 3, 2, 8);
+      ctx.fillRect(x + 5, y + 9, 6, 3);
+      ctx.fillRect(x + 6, y + 12, 4, 1);
+    } else if (powerUp.type === "star") {
+      ctx.fillRect(x + 7, y + 3, 2, 10);
+      ctx.fillRect(x + 3, y + 6, 10, 3);
+      ctx.fillRect(x + 5, y + 4, 6, 7);
+    } else if (powerUp.type === "tank") {
+      ctx.fillRect(x + 4, y + 5, 8, 7);
+      ctx.fillRect(x + 7, y + 3, 2, 5);
+      ctx.fillStyle = COLORS.red;
+      ctx.fillRect(x + 6, y + 7, 4, 3);
+    } else if (powerUp.type === "clock") {
+      ctx.fillRect(x + 4, y + 4, 8, 8);
+      ctx.fillStyle = COLORS.red;
+      ctx.fillRect(x + 6, y + 6, 4, 4);
+      ctx.fillStyle = COLORS.white;
+      ctx.fillRect(x + 7, y + 5, 2, 4);
+      ctx.fillRect(x + 8, y + 8, 3, 2);
+    }
   }
 
   drawEffect(effect) {
@@ -954,6 +1168,24 @@ class BattleCityGame {
       remainingEnemies: this.remainingToSpawn + this.enemies.filter((enemy) => !enemy.dead).length,
       enemiesOnField: this.enemies.filter((enemy) => !enemy.dead).length,
       bullets: this.bullets.filter((bullet) => !bullet.dead).length,
+      powerUp: this.powerUp ? {
+        type: this.powerUp.type,
+        x: this.powerUp.x,
+        y: this.powerUp.y,
+        remaining: Math.round(this.powerUp.timer * 10) / 10,
+      } : null,
+      freezeTimer: Math.round(this.freezeTimer * 10) / 10,
+      shovelTimer: Math.round(this.shovelTimer * 10) / 10,
+      kills: [...this.kills],
+      enemies: this.enemies.filter((enemy) => !enemy.dead).map((enemy) => ({
+        type: enemy.type,
+        hp: enemy.hp,
+        carrier: enemy.powerUpCarrier,
+        x: Math.round(enemy.x),
+        y: Math.round(enemy.y),
+        direction: enemy.dir,
+        spawning: enemy.spawnTimer > 0,
+      })),
       player: {
         alive: this.player.alive,
         x: Math.round(this.player.x * 10) / 10,
@@ -961,6 +1193,7 @@ class BattleCityGame {
         direction: this.player.dir,
         power: this.player.power,
         shield: Math.round(this.player.shieldTimer * 10) / 10,
+        sliding: this.player.slideTimer > 0,
       },
       terrain: {
         bricks: countTerrain(this.grid, TERRAIN.BRICK),
