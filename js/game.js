@@ -20,6 +20,8 @@ import {
   enemySequenceForStage,
 } from "./enemies.js";
 import { countTerrain, expandLevel, installBaseWall } from "./levels.js";
+import { RetroAudio } from "./audio.js";
+import { drawPixelText } from "./pixel-font.js";
 
 const canvas = document.querySelector("#game");
 const statusNode = document.querySelector("#game-status");
@@ -64,9 +66,12 @@ class BattleCityGame {
     this.state = "title";
     this.stateBeforePause = "playing";
     this.stateTimer = 0;
+    this.gameOverTimer = 0;
+    this.resultElapsed = 0;
+    this.lastTallyCount = -1;
     this.stage = 1;
     this.score = 0;
-    this.highScore = 20000;
+    this.highScore = this.loadHighScore();
     this.lives = 3;
     this.baseAlive = true;
     this.grid = expandLevel(1);
@@ -90,6 +95,7 @@ class BattleCityGame {
     this.lastTime = 0;
     this.frame = 0;
     this.soundEnabled = true;
+    this.audio = new RetroAudio();
     this.announcedState = "";
 
     this.bindInput();
@@ -117,8 +123,26 @@ class BattleCityGame {
     };
   }
 
+  loadHighScore() {
+    try {
+      const stored = Number.parseInt(localStorage.getItem("battle-city-high-score") || "20000", 10);
+      return Number.isFinite(stored) ? Math.max(20000, stored) : 20000;
+    } catch {
+      return 20000;
+    }
+  }
+
+  storeHighScore() {
+    try {
+      localStorage.setItem("battle-city-high-score", String(this.highScore));
+    } catch {
+      // Private browsing or storage policies can disable persistence; gameplay continues.
+    }
+  }
+
   bindInput() {
     window.addEventListener("keydown", (event) => {
+      void this.audio.unlock();
       const control = KEY_CONTROLS.get(event.code);
       if (control) {
         event.preventDefault();
@@ -151,6 +175,7 @@ class BattleCityGame {
     });
 
     this.canvas.addEventListener("pointerdown", () => {
+      void this.audio.unlock();
       this.canvas.focus({ preventScroll: true });
       if (this.state === "title") this.startGame();
     });
@@ -164,6 +189,7 @@ class BattleCityGame {
       };
       button.addEventListener("pointerdown", (event) => {
         event.preventDefault();
+        void this.audio.unlock();
         button.setPointerCapture?.(event.pointerId);
         this.setControl(control, true);
         button.classList.add("is-active");
@@ -179,6 +205,8 @@ class BattleCityGame {
     document.querySelector("#restart-button")?.addEventListener("click", () => this.startGame());
     document.querySelector("#sound-button")?.addEventListener("click", (event) => {
       this.soundEnabled = !this.soundEnabled;
+      void this.audio.unlock();
+      this.audio.setEnabled(this.soundEnabled);
       event.currentTarget.textContent = `声音 ${this.soundEnabled ? "ON" : "OFF"}`;
       event.currentTarget.setAttribute("aria-pressed", String(this.soundEnabled));
     });
@@ -204,6 +232,7 @@ class BattleCityGame {
   }
 
   primaryAction() {
+    void this.audio.unlock();
     if (this.state === "title" || this.state === "gameOver") {
       this.startGame();
     } else {
@@ -215,15 +244,19 @@ class BattleCityGame {
     if (this.state === "paused") {
       this.state = this.stateBeforePause;
       this.lastTime = performance.now();
+      this.audio.play("pause");
     } else if (["playing", "stageIntro"].includes(this.state)) {
       this.stateBeforePause = this.state;
       this.state = "paused";
       this.clearControls();
+      this.audio.stopEngine();
+      this.audio.play("pause");
     }
     this.updateDomState(true);
   }
 
   startGame() {
+    void this.audio.unlock();
     this.score = 0;
     this.lives = 3;
     this.stage = 1;
@@ -252,7 +285,12 @@ class BattleCityGame {
     this.random = seededRandom(1985 + this.stage * 97);
     this.state = "stageIntro";
     this.stateTimer = 1.35;
+    this.gameOverTimer = 0;
+    this.resultElapsed = 0;
+    this.lastTallyCount = -1;
     this.clearControls();
+    this.audio.stopEngine();
+    this.audio.play("stage");
     this.updateDomState(true);
   }
 
@@ -268,6 +306,8 @@ class BattleCityGame {
   update(delta) {
     this.frame += 1;
     if (this.state === "paused" || this.state === "title" || this.state === "gameOver") {
+      if (this.state === "gameOver") this.gameOverTimer += delta;
+      this.audio.stopEngine();
       this.updateEffects(delta);
       return;
     }
@@ -284,6 +324,11 @@ class BattleCityGame {
 
     if (this.state === "stageResult") {
       this.stateTimer -= delta;
+      this.resultElapsed += delta;
+      const totalKills = this.kills.reduce((sum, value) => sum + value, 0);
+      const tallyCount = Math.min(totalKills, Math.floor(Math.max(0, this.resultElapsed - 0.45) / 0.11));
+      if (tallyCount > this.lastTallyCount && tallyCount > 0) this.audio.play("tally");
+      this.lastTallyCount = tallyCount;
       this.updateEffects(delta);
       if (this.stateTimer <= 0) {
         this.stage += 1;
@@ -304,8 +349,12 @@ class BattleCityGame {
 
     if (this.state === "playing" && this.remainingToSpawn === 0 && this.enemies.length === 0) {
       this.state = "stageResult";
-      this.stateTimer = 2.8;
+      this.stateTimer = 5.2;
+      this.resultElapsed = 0;
+      this.lastTallyCount = -1;
       this.clearControls();
+      this.audio.stopEngine();
+      this.audio.play("clear");
       this.updateDomState(true);
     } else {
       this.updateDomState(false);
@@ -318,6 +367,7 @@ class BattleCityGame {
     player.shieldTimer = Math.max(0, player.shieldTimer - delta);
 
     if (!player.alive) {
+      this.audio.stopEngine();
       player.respawnTimer -= delta;
       if (player.respawnTimer <= 0 && this.lives > 0 && this.baseAlive) {
         Object.assign(player, this.createPlayer(0));
@@ -327,14 +377,18 @@ class BattleCityGame {
 
     const movement = this.controlOrder.at(-1);
     if (movement && CONTROL_DIR.has(movement)) {
-      this.moveTank(player, CONTROL_DIR.get(movement), player.speed * delta);
+      const moved = this.moveTank(player, CONTROL_DIR.get(movement), player.speed * delta);
+      this.audio.setEngine(moved);
       player.sliding = this.isTankOnIce(player);
       player.slideTimer = player.sliding ? 0.36 : 0;
     } else if (player.slideTimer > 0) {
       player.slideTimer -= delta;
-      if (!this.moveTank(player, player.dir, player.speed * delta)) player.slideTimer = 0;
+      const moved = this.moveTank(player, player.dir, player.speed * delta);
+      this.audio.setEngine(moved);
+      if (!moved) player.slideTimer = 0;
     } else {
       player.sliding = false;
+      this.audio.setEngine(false);
       this.snapTank(player);
     }
 
@@ -403,6 +457,7 @@ class BattleCityGame {
 
   collectPowerUp(type) {
     this.addScore(500);
+    this.audio.play("powerup");
     if (type === "grenade") {
       for (const enemy of this.enemies) {
         if (enemy.dead || !enemy.alive) continue;
@@ -410,6 +465,7 @@ class BattleCityGame {
         enemy.alive = false;
         this.addImpact(enemy.x + 8, enemy.y + 8, "large");
       }
+      this.audio.play("explosion");
     } else if (type === "helmet") {
       this.player.shieldTimer = 10;
     } else if (type === "shovel") {
@@ -419,6 +475,7 @@ class BattleCityGame {
       this.player.power = Math.min(3, this.player.power + 1);
     } else if (type === "tank") {
       this.lives += 1;
+      this.audio.play("life");
     } else if (type === "clock") {
       this.freezeTimer = 10;
     }
@@ -427,11 +484,14 @@ class BattleCityGame {
 
   addScore(points) {
     const previous = this.score;
+    const previousHighScore = this.highScore;
     this.score += points;
     this.highScore = Math.max(this.highScore, this.score);
+    if (this.highScore !== previousHighScore) this.storeHighScore();
     if (!this.bonusLifeAwarded && previous < 20000 && this.score >= 20000) {
       this.bonusLifeAwarded = true;
       this.lives += 1;
+      this.audio.play("life");
     }
   }
 
@@ -625,6 +685,7 @@ class BattleCityGame {
       dead: false,
     });
     tank.fireCooldown = tank.team === "player" ? 0.2 : 0.35;
+    if (tank.team === "player") this.audio.play("shoot");
     return true;
   }
 
@@ -676,12 +737,14 @@ class BattleCityGame {
     if (terrain === TERRAIN.BRICK) {
       this.grid[row][col] = TERRAIN.EMPTY;
       bullet.dead = true;
+      this.audio.play("brick");
       this.addImpact(bullet.x, bullet.y, "small");
       return;
     }
     if (terrain === TERRAIN.STEEL) {
       if (bullet.team === "player" && bullet.power >= 3) this.grid[row][col] = TERRAIN.EMPTY;
       bullet.dead = true;
+      this.audio.play("steel");
       this.addImpact(bullet.x, bullet.y, "small");
       return;
     }
@@ -716,6 +779,7 @@ class BattleCityGame {
     this.kills[enemy.typeIndex] += 1;
     this.addScore(enemy.scoreValue);
     this.addImpact(enemy.x + 8, enemy.y + 8, "large");
+    this.audio.play("explosion");
   }
 
   hitPlayer() {
@@ -725,6 +789,7 @@ class BattleCityGame {
     this.player.power = 0;
     this.player.respawnTimer = 1.15;
     this.lives -= 1;
+    this.audio.play("explosion");
     if (this.lives <= 0) this.endGame("PLAYER DESTROYED");
     this.updateDomState(true);
   }
@@ -733,13 +798,17 @@ class BattleCityGame {
     if (!this.baseAlive) return;
     this.baseAlive = false;
     this.addImpact(13 * CELL, 25 * CELL, "base");
+    this.audio.play("base");
     this.endGame("BASE DESTROYED");
   }
 
   endGame(reason) {
     this.state = "gameOver";
     this.gameOverReason = reason;
+    this.gameOverTimer = 0;
     this.clearControls();
+    this.audio.stopEngine();
+    if (reason !== "BASE DESTROYED") this.audio.play("gameover");
     this.updateDomState(true);
   }
 
@@ -763,9 +832,13 @@ class BattleCityGame {
       return;
     }
 
+    if (this.state === "stageResult") {
+      this.drawStageResult();
+      return;
+    }
+
     this.drawBattlefield();
     if (this.state === "stageIntro") this.drawStageIntro();
-    if (this.state === "stageResult") this.drawStageResult();
     if (this.state === "paused") this.drawPause();
     if (this.state === "gameOver") this.drawGameOver();
   }
@@ -1093,18 +1166,66 @@ class BattleCityGame {
 
   drawStageIntro() {
     const ctx = this.ctx;
+    if (this.stateTimer > 0.64) {
+      ctx.fillStyle = COLORS.border;
+      ctx.fillRect(FIELD_X, FIELD_Y, FIELD_SIZE, FIELD_SIZE);
+      this.drawText(`STAGE ${this.stage}`, FIELD_X + FIELD_SIZE / 2, 123, COLORS.black, 10, "center", true);
+      return;
+    }
+    const cover = Math.ceil((this.stateTimer / 0.64) * (FIELD_SIZE / 2));
     ctx.fillStyle = COLORS.border;
-    ctx.fillRect(FIELD_X, FIELD_Y, FIELD_SIZE, FIELD_SIZE);
-    this.drawText(`STAGE ${this.stage}`, FIELD_X + FIELD_SIZE / 2, 123, COLORS.black, 10, "center", true);
+    ctx.fillRect(FIELD_X, FIELD_Y, FIELD_SIZE, cover);
+    ctx.fillRect(FIELD_X, FIELD_Y + FIELD_SIZE - cover, FIELD_SIZE, cover);
   }
 
   drawStageResult() {
     const ctx = this.ctx;
-    ctx.fillStyle = "rgba(0,0,0,0.9)";
-    ctx.fillRect(FIELD_X + 26, FIELD_Y + 48, FIELD_SIZE - 52, 100);
-    this.drawText(`STAGE ${this.stage} CLEAR`, 112, 87, COLORS.yellowLight, 9, "center", true);
-    this.drawText(`${this.kills.reduce((sum, value) => sum + value, 0)} TANKS`, 112, 110, COLORS.white, 8, "center");
-    this.drawText(`${this.score} PTS`, 112, 132, COLORS.white, 8, "center");
+    ctx.fillStyle = COLORS.black;
+    ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+    this.drawText("HI-SCORE", 72, 23, COLORS.red, 8, "left");
+    this.drawText(String(this.highScore).padStart(7, " "), 188, 23, COLORS.yellowLight, 8, "right");
+    this.drawText(`STAGE ${this.stage}`, 128, 47, COLORS.white, 8, "center");
+    this.drawText("I-PLAYER", 39, 67, COLORS.red, 8, "left");
+    this.drawText(String(this.score).padStart(7, " "), 136, 67, COLORS.yellowLight, 8, "right");
+
+    const labels = [100, 200, 300, 400];
+    const types = ["basic", "fast", "power", "armor"];
+    let tallyBudget = Math.min(
+      this.kills.reduce((sum, value) => sum + value, 0),
+      Math.floor(Math.max(0, this.resultElapsed - 0.45) / 0.11),
+    );
+    const shownKills = this.kills.map((count) => {
+      const shown = Math.min(count, tallyBudget);
+      tallyBudget -= shown;
+      return shown;
+    });
+
+    labels.forEach((value, index) => {
+      const y = 94 + index * 28;
+      const points = shownKills[index] * value;
+      this.drawText(String(points).padStart(5, " "), 89, y, COLORS.white, 8, "right");
+      this.drawText("PTS", 96, y, COLORS.white, 8, "left");
+      this.drawText(String(shownKills[index]).padStart(2, " "), 161, y, COLORS.white, 8, "right");
+      ctx.fillStyle = COLORS.white;
+      ctx.fillRect(168, y - 5, 8, 2);
+      ctx.fillRect(174, y - 7, 2, 6);
+      this.drawTankSprite({
+        x: 186,
+        y: y - 14,
+        dir: DIR.UP,
+        team: "enemy",
+        type: types[index],
+        hp: index === 3 ? 4 : 1,
+        spawnTimer: 0,
+        powerUpCarrier: false,
+      }, false);
+    });
+
+    const total = shownKills.reduce((sum, value) => sum + value, 0);
+    ctx.fillStyle = COLORS.white;
+    ctx.fillRect(67, 202, 111, 1);
+    this.drawText("TOTAL", 70, 222, COLORS.white, 8, "left");
+    this.drawText(String(total).padStart(2, " "), 161, 222, COLORS.white, 8, "right");
   }
 
   drawPause() {
@@ -1116,22 +1237,30 @@ class BattleCityGame {
 
   drawGameOver() {
     const ctx = this.ctx;
+    const rise = Math.min(1, this.gameOverTimer / 1.15);
+    const targetY = FIELD_Y + 96;
+    const textY = Math.round(FIELD_Y + FIELD_SIZE + 12 + (targetY - FIELD_Y - FIELD_SIZE - 12) * rise);
     ctx.fillStyle = "rgba(0,0,0,0.78)";
-    ctx.fillRect(FIELD_X, FIELD_Y + 66, FIELD_SIZE, 77);
-    this.drawText("GAME OVER", FIELD_X + FIELD_SIZE / 2, FIELD_Y + 94, COLORS.red, 12, "center", true);
-    this.drawText(this.gameOverReason || "MISSION FAILED", FIELD_X + FIELD_SIZE / 2, FIELD_Y + 113, COLORS.white, 7, "center");
-    this.drawText("ENTER TO RETRY", FIELD_X + FIELD_SIZE / 2, FIELD_Y + 135, COLORS.gray, 7, "center");
+    ctx.fillRect(FIELD_X, FIELD_Y + 66, FIELD_SIZE, 79);
+    this.drawText("GAME OVER", FIELD_X + FIELD_SIZE / 2, textY, COLORS.red, 12, "center", true);
+    if (rise >= 1) {
+      this.drawText(this.gameOverReason || "MISSION FAILED", FIELD_X + FIELD_SIZE / 2, FIELD_Y + 117, COLORS.white, 7, "center");
+      if ((this.frame >> 5) % 2 === 0) {
+        this.drawText("ENTER TO RETRY", FIELD_X + FIELD_SIZE / 2, FIELD_Y + 137, COLORS.gray, 7, "center");
+      }
+    }
   }
 
   drawText(value, x, y, color = COLORS.white, size = 8, align = "left", bold = false) {
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.fillStyle = color;
-    ctx.textAlign = align;
-    ctx.textBaseline = "alphabetic";
-    ctx.font = `${bold ? "bold " : ""}${size}px monospace`;
-    ctx.fillText(value, Math.round(x), Math.round(y));
-    ctx.restore();
+    const scale = size >= 20 ? 3 : size >= 10 ? 2 : 1;
+    drawPixelText(this.ctx, value, x, y - 7 * scale, {
+      color,
+      scale,
+      spacing: 1,
+      align,
+      shadow: bold ? COLORS.black : null,
+      shadowOffset: scale,
+    });
   }
 
   updateDomState(force) {
