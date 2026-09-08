@@ -1,0 +1,282 @@
+:root {
+  color-scheme: dark;
+  --ink: #f1eee2;
+  --muted: #8c8b83;
+  --panel: #171714;
+  --panel-edge: #33332e;
+  --orange: #ef5b2a;
+  --gold: #e7bb55;
+  --control-size: clamp(3.4rem, 10vw, 4.8rem);
+  font-family: "Courier New", Courier, monospace;
+  background: #090908;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  min-height: 100%;
+  margin: 0;
+  overscroll-behavior: none;
+}
+
+body {
+  display: grid;
+  place-items: center;
+  min-height: 100svh;
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  color: var(--ink);
+  background:
+    radial-gradient(circle at 50% -30%, #302e25 0, transparent 50%),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 4px),
+    #090908;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+.cabinet {
+  width: min(72rem, 100%);
+}
+
+.cabinet__top {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.8rem;
+}
+
+.eyebrow {
+  margin: 0 0 0.2rem;
+  color: var(--orange);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(1.15rem, 3vw, 1.75rem);
+  line-height: 1;
+  letter-spacing: 0.08em;
+}
+
+.toolbar {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.tool-button {
+  min-height: 2.2rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid #474740;
+  border-radius: 0.3rem;
+  color: #bdbbb1;
+  background: #181815;
+  cursor: pointer;
+}
+
+.tool-button:hover,
+.tool-button:focus-visible {
+  border-color: var(--gold);
+  color: #fff;
+  outline: none;
+}
+
+.console {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 13rem;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--panel-edge);
+  border-radius: 0.8rem;
+  background: linear-gradient(145deg, #1c1c18, #11110f);
+  box-shadow: 0 1.8rem 5rem #000, inset 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.screen-frame {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: clamp(0.55rem, 2vw, 1rem);
+  border: 1px solid #393933;
+  border-radius: 0.5rem;
+  background: #020202;
+  box-shadow: inset 0 0 2.5rem #000;
+}
+
+#game {
+  display: block;
+  width: min(100%, calc((100svh - 11rem) * 256 / 240));
+  max-height: calc(100svh - 11rem);
+  aspect-ratio: 256 / 240;
+  background: #000;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  outline: none;
+  touch-action: none;
+}
+
+#game:focus-visible {
+  box-shadow: 0 0 0 2px var(--gold);
+}
+
+.instructions {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0.4rem 0.2rem;
+  color: #aaa89d;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.instructions p {
+  margin: 0.2rem 0 0;
+}
+
+.instructions__number {
+  color: var(--orange);
+  font-weight: 700;
+}
+
+.key-help {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0.55rem 0.6rem;
+  margin-top: auto;
+}
+
+kbd {
+  min-width: 4.7rem;
+  padding: 0.25rem 0.35rem;
+  border: 1px solid #4c4c46;
+  border-bottom-width: 3px;
+  border-radius: 0.25rem;
+  color: #d9d6c8;
+  background: #252520;
+  text-align: center;
+}
+
+.touch-controls {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  width: min(42rem, 100%);
+  margin: 1rem auto 0;
+  padding: 0 0.5rem;
+  touch-action: none;
+  user-select: none;
+}
+
+.dpad {
+  display: grid;
+  grid-template: repeat(3, var(--control-size)) / repeat(3, var(--control-size));
+}
+
+.dpad__button,
+.dpad__center {
+  border: 1px solid #45453e;
+  background: #252521;
+}
+
+.dpad__button {
+  color: #9a998f;
+  font-size: 1.1rem;
+  touch-action: none;
+}
+
+.dpad__button.is-active,
+.fire-button.is-active {
+  filter: brightness(1.6);
+  transform: translateY(2px);
+}
+
+.dpad__up { grid-area: 1 / 2; border-radius: 0.45rem 0.45rem 0 0; }
+.dpad__left { grid-area: 2 / 1; border-radius: 0.45rem 0 0 0.45rem; }
+.dpad__center { grid-area: 2 / 2; position: relative; }
+.dpad__center::after { content: ""; position: absolute; inset: 35%; border-radius: 50%; background: #121210; }
+.dpad__right { grid-area: 2 / 3; border-radius: 0 0.45rem 0.45rem 0; }
+.dpad__down { grid-area: 3 / 2; border-radius: 0 0 0.45rem 0.45rem; }
+
+.action-pad {
+  display: flex;
+  align-items: center;
+  gap: clamp(1rem, 4vw, 2rem);
+}
+
+.fire-button {
+  width: calc(var(--control-size) * 1.28);
+  height: calc(var(--control-size) * 1.28);
+  border: 0.35rem solid #2b2b26;
+  border-radius: 50%;
+  color: #fff2de;
+  background: #ad2e22;
+  box-shadow: 0 0.25rem #611812;
+  touch-action: none;
+}
+
+.fire-button span {
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.start-button {
+  padding: 0.55rem 0.8rem;
+  border: 1px solid #494941;
+  border-radius: 999px;
+  color: #9e9c92;
+  background: #242420;
+  font-size: 0.68rem;
+  transform: rotate(-8deg);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (hover: none), (pointer: coarse) {
+  body { align-items: start; }
+  .touch-controls { display: flex; }
+  .key-help { display: none; }
+  #game { width: min(100%, calc((100svh - 18rem) * 256 / 240)); max-height: calc(100svh - 18rem); }
+}
+
+@media (max-width: 48rem) {
+  body { padding-inline: max(0.5rem, env(safe-area-inset-left)); }
+  .console { grid-template-columns: 1fr; padding: 0.5rem; }
+  .instructions { display: none; }
+  .cabinet__top { align-items: center; }
+  .toolbar .tool-button:first-child { display: none; }
+  #game { width: min(100%, calc((100svh - 15rem) * 256 / 240)); max-height: calc(100svh - 15rem); }
+}
+
+@media (max-height: 42rem) and (orientation: landscape) and (pointer: coarse) {
+  body { display: block; padding: 0.35rem max(0.5rem, env(safe-area-inset-right)) 0.35rem max(0.5rem, env(safe-area-inset-left)); }
+  .cabinet { display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.72fr); align-items: center; gap: 1rem; height: calc(100svh - 0.7rem); }
+  .cabinet__top { display: none; }
+  .console { display: block; padding: 0.4rem; }
+  .screen-frame { padding: 0.3rem; }
+  #game { width: auto; height: calc(100svh - 1.5rem); max-height: none; }
+  .touch-controls { display: flex; margin: 0; width: 100%; }
+  :root { --control-size: clamp(3rem, 12vh, 4rem); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { scroll-behavior: auto !important; }
+}

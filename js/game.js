@@ -1,0 +1,979 @@
+import {
+  CELL,
+  COLORS,
+  DIR,
+  FIELD_SIZE,
+  FIELD_X,
+  FIELD_Y,
+  GRID_SIZE,
+  TANK_SIZE,
+  TERRAIN,
+  VECTORS,
+  VIEW_HEIGHT,
+  VIEW_WIDTH,
+} from "./constants.js";
+import { countTerrain, expandLevel } from "./levels.js";
+
+const canvas = document.querySelector("#game");
+const statusNode = document.querySelector("#game-status");
+
+const KEY_CONTROLS = new Map([
+  ["ArrowUp", "up"], ["KeyW", "up"],
+  ["ArrowRight", "right"], ["KeyD", "right"],
+  ["ArrowDown", "down"], ["KeyS", "down"],
+  ["ArrowLeft", "left"], ["KeyA", "left"],
+  ["Space", "fire"], ["KeyJ", "fire"], ["KeyK", "fire"],
+]);
+
+const CONTROL_DIR = new Map([
+  ["up", DIR.UP], ["right", DIR.RIGHT],
+  ["down", DIR.DOWN], ["left", DIR.LEFT],
+]);
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function overlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function seededRandom(seed) {
+  let value = seed >>> 0;
+  return () => {
+    value += 0x6d2b79f5;
+    let next = value;
+    next = Math.imul(next ^ (next >>> 15), next | 1);
+    next ^= next + Math.imul(next ^ (next >>> 7), next | 61);
+    return ((next ^ (next >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+class BattleCityGame {
+  constructor(target) {
+    this.canvas = target;
+    this.ctx = target.getContext("2d", { alpha: false });
+    this.ctx.imageSmoothingEnabled = false;
+    this.state = "title";
+    this.stateBeforePause = "playing";
+    this.stateTimer = 0;
+    this.stage = 1;
+    this.score = 0;
+    this.highScore = 20000;
+    this.lives = 3;
+    this.baseAlive = true;
+    this.grid = expandLevel(1);
+    this.player = this.createPlayer();
+    this.enemies = [];
+    this.bullets = [];
+    this.effects = [];
+    this.remainingToSpawn = 20;
+    this.kills = [0, 0, 0, 0];
+    this.enemySequence = 0;
+    this.spawnCursor = 0;
+    this.spawnCooldown = 0;
+    this.random = seededRandom(1985);
+    this.controls = new Set();
+    this.controlOrder = [];
+    this.lastTime = 0;
+    this.frame = 0;
+    this.soundEnabled = true;
+    this.announcedState = "";
+
+    this.bindInput();
+    this.updateDomState(true);
+    requestAnimationFrame((time) => this.loop(time));
+  }
+
+  createPlayer(power = 0) {
+    return {
+      id: "player",
+      team: "player",
+      type: "player",
+      x: 8 * CELL,
+      y: 24 * CELL,
+      dir: DIR.UP,
+      speed: 58,
+      alive: true,
+      spawnTimer: 0,
+      respawnTimer: 0,
+      shieldTimer: 3,
+      fireCooldown: 0,
+      power,
+      sliding: false,
+    };
+  }
+
+  bindInput() {
+    window.addEventListener("keydown", (event) => {
+      const control = KEY_CONTROLS.get(event.code);
+      if (control) {
+        event.preventDefault();
+        this.setControl(control, true);
+      }
+
+      if (event.code === "Enter") {
+        event.preventDefault();
+        this.primaryAction();
+      } else if (event.code === "KeyP" || event.code === "Escape") {
+        event.preventDefault();
+        this.togglePause();
+      } else if (event.code === "KeyR") {
+        event.preventDefault();
+        this.startGame();
+      }
+    });
+
+    window.addEventListener("keyup", (event) => {
+      const control = KEY_CONTROLS.get(event.code);
+      if (control) {
+        event.preventDefault();
+        this.setControl(control, false);
+      }
+    });
+
+    window.addEventListener("blur", () => this.clearControls());
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && this.state === "playing") this.togglePause();
+    });
+
+    this.canvas.addEventListener("pointerdown", () => {
+      this.canvas.focus({ preventScroll: true });
+      if (this.state === "title") this.startGame();
+    });
+
+    for (const button of document.querySelectorAll("[data-control]")) {
+      const control = button.dataset.control;
+      const release = (event) => {
+        event.preventDefault();
+        this.setControl(control, false);
+        button.classList.remove("is-active");
+      };
+      button.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        button.setPointerCapture?.(event.pointerId);
+        this.setControl(control, true);
+        button.classList.add("is-active");
+      });
+      button.addEventListener("pointerup", release);
+      button.addEventListener("pointercancel", release);
+      button.addEventListener("lostpointercapture", release);
+      button.addEventListener("contextmenu", (event) => event.preventDefault());
+    }
+
+    document.querySelector("[data-action='start']")?.addEventListener("click", () => this.primaryAction());
+    document.querySelector("#pause-button")?.addEventListener("click", () => this.togglePause());
+    document.querySelector("#restart-button")?.addEventListener("click", () => this.startGame());
+    document.querySelector("#sound-button")?.addEventListener("click", (event) => {
+      this.soundEnabled = !this.soundEnabled;
+      event.currentTarget.textContent = `声音 ${this.soundEnabled ? "ON" : "OFF"}`;
+      event.currentTarget.setAttribute("aria-pressed", String(this.soundEnabled));
+    });
+  }
+
+  setControl(control, active) {
+    if (active) {
+      this.controls.add(control);
+      if (control !== "fire") {
+        this.controlOrder = this.controlOrder.filter((item) => item !== control);
+        this.controlOrder.push(control);
+      }
+    } else {
+      this.controls.delete(control);
+      this.controlOrder = this.controlOrder.filter((item) => item !== control);
+    }
+  }
+
+  clearControls() {
+    this.controls.clear();
+    this.controlOrder.length = 0;
+    document.querySelectorAll(".is-active").forEach((node) => node.classList.remove("is-active"));
+  }
+
+  primaryAction() {
+    if (this.state === "title" || this.state === "gameOver") {
+      this.startGame();
+    } else {
+      this.togglePause();
+    }
+  }
+
+  togglePause() {
+    if (this.state === "paused") {
+      this.state = this.stateBeforePause;
+      this.lastTime = performance.now();
+    } else if (["playing", "stageIntro"].includes(this.state)) {
+      this.stateBeforePause = this.state;
+      this.state = "paused";
+      this.clearControls();
+    }
+    this.updateDomState(true);
+  }
+
+  startGame() {
+    this.score = 0;
+    this.lives = 3;
+    this.stage = 1;
+    this.player = this.createPlayer(0);
+    this.beginStage();
+  }
+
+  beginStage() {
+    const retainedPower = this.player?.power || 0;
+    this.grid = expandLevel(this.stage);
+    this.player = this.createPlayer(retainedPower);
+    this.enemies = [];
+    this.bullets = [];
+    this.effects = [];
+    this.remainingToSpawn = 20;
+    this.kills = [0, 0, 0, 0];
+    this.enemySequence = 0;
+    this.spawnCursor = 0;
+    this.spawnCooldown = 0.15;
+    this.baseAlive = true;
+    this.random = seededRandom(1985 + this.stage * 97);
+    this.state = "stageIntro";
+    this.stateTimer = 1.35;
+    this.clearControls();
+    this.updateDomState(true);
+  }
+
+  loop(time) {
+    if (!this.lastTime) this.lastTime = time;
+    const delta = Math.min(0.034, Math.max(0, (time - this.lastTime) / 1000));
+    this.lastTime = time;
+    this.update(delta);
+    this.draw();
+    requestAnimationFrame((next) => this.loop(next));
+  }
+
+  update(delta) {
+    this.frame += 1;
+    if (this.state === "paused" || this.state === "title" || this.state === "gameOver") {
+      this.updateEffects(delta);
+      return;
+    }
+
+    if (this.state === "stageIntro") {
+      this.stateTimer -= delta;
+      if (this.stateTimer <= 0) {
+        this.state = "playing";
+        this.spawnEnemy();
+        this.updateDomState(true);
+      }
+      return;
+    }
+
+    if (this.state === "stageResult") {
+      this.stateTimer -= delta;
+      this.updateEffects(delta);
+      if (this.stateTimer <= 0) {
+        this.stage += 1;
+        this.beginStage();
+      }
+      return;
+    }
+
+    this.updatePlayer(delta);
+    this.updateEnemySpawns(delta);
+    this.updateEnemies(delta);
+    this.updateBullets(delta);
+    this.updateEffects(delta);
+
+    this.enemies = this.enemies.filter((enemy) => !enemy.dead);
+    this.bullets = this.bullets.filter((bullet) => !bullet.dead);
+
+    if (this.state === "playing" && this.remainingToSpawn === 0 && this.enemies.length === 0) {
+      this.state = "stageResult";
+      this.stateTimer = 2.8;
+      this.clearControls();
+      this.updateDomState(true);
+    } else {
+      this.updateDomState(false);
+    }
+  }
+
+  updatePlayer(delta) {
+    const player = this.player;
+    player.fireCooldown = Math.max(0, player.fireCooldown - delta);
+    player.shieldTimer = Math.max(0, player.shieldTimer - delta);
+
+    if (!player.alive) {
+      player.respawnTimer -= delta;
+      if (player.respawnTimer <= 0 && this.lives > 0 && this.baseAlive) {
+        Object.assign(player, this.createPlayer(0));
+      }
+      return;
+    }
+
+    const movement = this.controlOrder.at(-1);
+    if (movement && CONTROL_DIR.has(movement)) {
+      this.moveTank(player, CONTROL_DIR.get(movement), player.speed * delta);
+    } else {
+      this.snapTank(player);
+    }
+
+    if (this.controls.has("fire")) this.fire(player);
+  }
+
+  updateEnemySpawns(delta) {
+    if (this.remainingToSpawn <= 0 || this.enemies.length >= 4) return;
+    this.spawnCooldown -= delta;
+    if (this.spawnCooldown <= 0) {
+      if (!this.spawnEnemy()) this.spawnCooldown = 0.35;
+    }
+  }
+
+  spawnEnemy() {
+    const spawnColumns = [0, 12, 24];
+    for (let attempt = 0; attempt < spawnColumns.length; attempt += 1) {
+      const index = (this.spawnCursor + attempt) % spawnColumns.length;
+      const x = spawnColumns[index] * CELL;
+      const candidate = { x, y: 0, w: TANK_SIZE, h: TANK_SIZE };
+      const blocked = this.enemies.some((enemy) => enemy.alive && overlap(candidate, this.tankRect(enemy)));
+      if (blocked || (this.player.alive && overlap(candidate, this.tankRect(this.player)))) continue;
+
+      const enemy = {
+        id: `enemy-${this.enemySequence}`,
+        team: "enemy",
+        type: "basic",
+        typeIndex: 0,
+        x,
+        y: 0,
+        dir: DIR.DOWN,
+        speed: 30,
+        alive: true,
+        dead: false,
+        hp: 1,
+        spawnTimer: 0.72,
+        shieldTimer: 0,
+        fireCooldown: 0.8 + this.random(),
+        aiTimer: 0.5 + this.random(),
+        power: 0,
+      };
+      this.enemies.push(enemy);
+      this.enemySequence += 1;
+      this.remainingToSpawn -= 1;
+      this.spawnCursor = (index + 1) % spawnColumns.length;
+      this.spawnCooldown = 1.45;
+      return true;
+    }
+    return false;
+  }
+
+  updateEnemies(delta) {
+    for (const enemy of this.enemies) {
+      if (!enemy.alive || enemy.dead) continue;
+      if (enemy.spawnTimer > 0) {
+        enemy.spawnTimer -= delta;
+        continue;
+      }
+
+      enemy.fireCooldown -= delta;
+      enemy.aiTimer -= delta;
+      if (enemy.aiTimer <= 0) {
+        enemy.aiTimer = 0.45 + this.random() * 1.25;
+        if (this.random() < 0.36) enemy.dir = this.chooseEnemyDirection(enemy);
+      }
+
+      const moved = this.moveTank(enemy, enemy.dir, enemy.speed * delta);
+      if (!moved) {
+        enemy.dir = this.chooseEnemyDirection(enemy, true);
+        enemy.aiTimer = 0.18;
+      }
+
+      if (enemy.fireCooldown <= 0) {
+        this.fire(enemy);
+        enemy.fireCooldown = 0.9 + this.random() * 1.45;
+      }
+    }
+  }
+
+  chooseEnemyDirection(enemy, forced = false) {
+    const alignedWithPlayer = this.player.alive && Math.abs(this.player.x - enemy.x) < 5;
+    const alignedWithBase = Math.abs(12 * CELL - enemy.x) < 5;
+    const choices = [];
+    if (alignedWithPlayer && this.player.y > enemy.y) choices.push(DIR.DOWN);
+    if (alignedWithBase && enemy.y < 18 * CELL) choices.push(DIR.DOWN);
+    choices.push(DIR.DOWN, enemy.dir, DIR.LEFT, DIR.RIGHT, DIR.UP);
+
+    // Rotating the weighted list keeps the original downward pressure without
+    // making every tank choose the base-facing direction on each decision.
+    const offset = Math.floor(this.random() * choices.length);
+    const ordered = [...choices.slice(offset), ...choices.slice(0, offset)];
+    for (const direction of ordered) {
+      const vector = VECTORS[direction];
+      if (this.canTankOccupy(enemy, enemy.x + vector.x * 2, enemy.y + vector.y * 2)) return direction;
+    }
+    return (enemy.dir + 2) % 4;
+  }
+
+  moveTank(tank, direction, distance) {
+    if (tank.spawnTimer > 0 || !tank.alive) return false;
+    if (tank.dir !== direction) {
+      tank.dir = direction;
+      if (direction === DIR.UP || direction === DIR.DOWN) {
+        const target = Math.round(tank.x / CELL) * CELL;
+        if (Math.abs(target - tank.x) <= 3.5) tank.x = target;
+      } else {
+        const target = Math.round(tank.y / CELL) * CELL;
+        if (Math.abs(target - tank.y) <= 3.5) tank.y = target;
+      }
+    }
+
+    const vector = VECTORS[direction];
+    const steps = Math.max(1, Math.ceil(distance / 1.5));
+    const amount = distance / steps;
+    let moved = false;
+    for (let step = 0; step < steps; step += 1) {
+      const nextX = tank.x + vector.x * amount;
+      const nextY = tank.y + vector.y * amount;
+      if (!this.canTankOccupy(tank, nextX, nextY)) break;
+      tank.x = nextX;
+      tank.y = nextY;
+      moved = true;
+    }
+    return moved;
+  }
+
+  snapTank(tank) {
+    const epsilon = 0.55;
+    if (tank.dir === DIR.UP || tank.dir === DIR.DOWN) {
+      const target = Math.round(tank.x / CELL) * CELL;
+      if (Math.abs(target - tank.x) < epsilon) tank.x = target;
+    } else {
+      const target = Math.round(tank.y / CELL) * CELL;
+      if (Math.abs(target - tank.y) < epsilon) tank.y = target;
+    }
+  }
+
+  canTankOccupy(tank, x, y) {
+    if (x < 0 || y < 0 || x + TANK_SIZE > FIELD_SIZE || y + TANK_SIZE > FIELD_SIZE) return false;
+    const rect = { x: x + 1, y: y + 1, w: 14, h: 14 };
+    const minX = Math.floor(rect.x / CELL);
+    const maxX = Math.floor((rect.x + rect.w - 0.01) / CELL);
+    const minY = Math.floor(rect.y / CELL);
+    const maxY = Math.floor((rect.y + rect.h - 0.01) / CELL);
+    for (let row = minY; row <= maxY; row += 1) {
+      for (let col = minX; col <= maxX; col += 1) {
+        const terrain = this.grid[row]?.[col];
+        if ([TERRAIN.BRICK, TERRAIN.STEEL, TERRAIN.WATER].includes(terrain)) return false;
+      }
+    }
+
+    if (this.baseAlive && overlap(rect, this.baseRect())) return false;
+    const tanks = [this.player, ...this.enemies];
+    for (const other of tanks) {
+      if (other === tank || !other?.alive || other.dead || other.spawnTimer > 0) continue;
+      if (overlap(rect, this.tankRect(other))) return false;
+    }
+    return true;
+  }
+
+  tankRect(tank) {
+    return { x: tank.x + 1, y: tank.y + 1, w: 14, h: 14 };
+  }
+
+  baseRect() {
+    return { x: 12 * CELL, y: 24 * CELL, w: 16, h: 16 };
+  }
+
+  fire(tank) {
+    if (!tank.alive || tank.spawnTimer > 0 || tank.fireCooldown > 0 || this.state !== "playing") return false;
+    const bulletLimit = tank.team === "player" && tank.power >= 2 ? 2 : 1;
+    const activeBullets = this.bullets.filter((bullet) => !bullet.dead && bullet.ownerId === tank.id).length;
+    if (activeBullets >= bulletLimit) return false;
+
+    const vector = VECTORS[tank.dir];
+    this.bullets.push({
+      ownerId: tank.id,
+      team: tank.team,
+      x: tank.x + 8 + vector.x * 10,
+      y: tank.y + 8 + vector.y * 10,
+      dir: tank.dir,
+      speed: tank.team === "player" ? (tank.power >= 1 ? 190 : 135) : 105,
+      power: tank.power,
+      dead: false,
+    });
+    tank.fireCooldown = tank.team === "player" ? 0.2 : 0.35;
+    return true;
+  }
+
+  updateBullets(delta) {
+    for (const bullet of this.bullets) {
+      if (bullet.dead) continue;
+      const vector = VECTORS[bullet.dir];
+      const distance = bullet.speed * delta;
+      const steps = Math.max(1, Math.ceil(distance / 2));
+      for (let step = 0; step < steps && !bullet.dead; step += 1) {
+        bullet.x += vector.x * (distance / steps);
+        bullet.y += vector.y * (distance / steps);
+        this.resolveBulletWorld(bullet);
+      }
+    }
+
+    for (let first = 0; first < this.bullets.length; first += 1) {
+      const a = this.bullets[first];
+      if (a.dead) continue;
+      for (let second = first + 1; second < this.bullets.length; second += 1) {
+        const b = this.bullets[second];
+        if (b.dead || a.team === b.team) continue;
+        if (Math.abs(a.x - b.x) < 4 && Math.abs(a.y - b.y) < 4) {
+          a.dead = true;
+          b.dead = true;
+          this.addImpact((a.x + b.x) / 2, (a.y + b.y) / 2, "small");
+        }
+      }
+    }
+  }
+
+  resolveBulletWorld(bullet) {
+    if (bullet.x < 0 || bullet.y < 0 || bullet.x >= FIELD_SIZE || bullet.y >= FIELD_SIZE) {
+      bullet.dead = true;
+      this.addImpact(clamp(bullet.x, 1, FIELD_SIZE - 1), clamp(bullet.y, 1, FIELD_SIZE - 1), "small");
+      return;
+    }
+
+    const bulletRect = { x: bullet.x - 2, y: bullet.y - 2, w: 4, h: 4 };
+    if (this.baseAlive && overlap(bulletRect, this.baseRect())) {
+      bullet.dead = true;
+      this.destroyBase();
+      return;
+    }
+
+    const col = clamp(Math.floor(bullet.x / CELL), 0, GRID_SIZE - 1);
+    const row = clamp(Math.floor(bullet.y / CELL), 0, GRID_SIZE - 1);
+    const terrain = this.grid[row][col];
+    if (terrain === TERRAIN.BRICK) {
+      this.grid[row][col] = TERRAIN.EMPTY;
+      bullet.dead = true;
+      this.addImpact(bullet.x, bullet.y, "small");
+      return;
+    }
+    if (terrain === TERRAIN.STEEL) {
+      if (bullet.team === "player" && bullet.power >= 3) this.grid[row][col] = TERRAIN.EMPTY;
+      bullet.dead = true;
+      this.addImpact(bullet.x, bullet.y, "small");
+      return;
+    }
+
+    if (bullet.team === "player") {
+      for (const enemy of this.enemies) {
+        if (!enemy.alive || enemy.dead || enemy.spawnTimer > 0) continue;
+        if (overlap(bulletRect, this.tankRect(enemy))) {
+          bullet.dead = true;
+          this.hitEnemy(enemy);
+          return;
+        }
+      }
+    } else if (this.player.alive && this.player.shieldTimer <= 0 && overlap(bulletRect, this.tankRect(this.player))) {
+      bullet.dead = true;
+      this.hitPlayer();
+    }
+  }
+
+  hitEnemy(enemy) {
+    enemy.hp -= 1;
+    if (enemy.hp > 0) {
+      this.addImpact(enemy.x + 8, enemy.y + 8, "small");
+      return;
+    }
+    enemy.dead = true;
+    enemy.alive = false;
+    this.kills[enemy.typeIndex] += 1;
+    this.score += 100;
+    this.highScore = Math.max(this.highScore, this.score);
+    this.addImpact(enemy.x + 8, enemy.y + 8, "large");
+  }
+
+  hitPlayer() {
+    if (!this.player.alive || this.player.shieldTimer > 0) return;
+    this.addImpact(this.player.x + 8, this.player.y + 8, "large");
+    this.player.alive = false;
+    this.player.power = 0;
+    this.player.respawnTimer = 1.15;
+    this.lives -= 1;
+    if (this.lives <= 0) this.endGame("PLAYER DESTROYED");
+    this.updateDomState(true);
+  }
+
+  destroyBase() {
+    if (!this.baseAlive) return;
+    this.baseAlive = false;
+    this.addImpact(13 * CELL, 25 * CELL, "base");
+    this.endGame("BASE DESTROYED");
+  }
+
+  endGame(reason) {
+    this.state = "gameOver";
+    this.gameOverReason = reason;
+    this.clearControls();
+    this.updateDomState(true);
+  }
+
+  addImpact(x, y, size) {
+    this.effects.push({ x, y, size, timer: size === "small" ? 0.16 : 0.48, duration: size === "small" ? 0.16 : 0.48 });
+  }
+
+  updateEffects(delta) {
+    for (const effect of this.effects) effect.timer -= delta;
+    this.effects = this.effects.filter((effect) => effect.timer > 0);
+  }
+
+  draw() {
+    const ctx = this.ctx;
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = COLORS.black;
+    ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+
+    if (this.state === "title") {
+      this.drawTitle();
+      return;
+    }
+
+    this.drawBattlefield();
+    if (this.state === "stageIntro") this.drawStageIntro();
+    if (this.state === "stageResult") this.drawStageResult();
+    if (this.state === "paused") this.drawPause();
+    if (this.state === "gameOver") this.drawGameOver();
+  }
+
+  drawTitle() {
+    const ctx = this.ctx;
+    this.drawText("I-", 24, 17, COLORS.white, 8, "left");
+    this.drawText(String(this.score).padStart(7, " "), 42, 17, COLORS.white, 8, "left");
+    this.drawText("HI-", 123, 17, COLORS.red, 8, "left");
+    this.drawText(String(this.highScore), 153, 17, COLORS.white, 8, "left");
+
+    ctx.fillStyle = COLORS.orange;
+    ctx.fillRect(28, 43, 200, 47);
+    ctx.fillStyle = COLORS.black;
+    for (let y = 47; y < 88; y += 8) {
+      const offset = ((y - 47) / 8) % 2 ? 5 : 0;
+      for (let x = 30 + offset; x < 225; x += 16) ctx.fillRect(x, y, 7, 2);
+    }
+    this.drawText("BATTLE", 128, 64, COLORS.cream, 25, "center", true);
+    this.drawText("CITY", 128, 86, COLORS.cream, 25, "center", true);
+
+    this.drawTankSprite({ x: 62, y: 119, dir: DIR.RIGHT, team: "player", spawnTimer: 0, power: 0 }, false);
+    this.drawText("1 PLAYER", 96, 132, COLORS.white, 9, "left");
+    this.drawText("PRESS ENTER", 128, 159, this.frame % 60 < 42 ? COLORS.yellowLight : COLORS.black, 8, "center");
+    this.drawText("© 1985 STYLE / HTML5", 128, 211, COLORS.gray, 7, "center");
+  }
+
+  drawBattlefield() {
+    const ctx = this.ctx;
+    ctx.fillStyle = COLORS.border;
+    ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+    ctx.fillStyle = COLORS.black;
+    ctx.fillRect(FIELD_X, FIELD_Y, FIELD_SIZE, FIELD_SIZE);
+
+    for (let row = 0; row < GRID_SIZE; row += 1) {
+      for (let col = 0; col < GRID_SIZE; col += 1) {
+        const terrain = this.grid[row][col];
+        if (terrain !== TERRAIN.FOREST) this.drawTerrainCell(col, row, terrain);
+      }
+    }
+
+    this.drawBase();
+    if (this.player.alive) this.drawTankSprite(this.player);
+    for (const enemy of this.enemies) if (enemy.alive) this.drawTankSprite(enemy);
+    for (const bullet of this.bullets) if (!bullet.dead) this.drawBullet(bullet);
+    for (const effect of this.effects) this.drawEffect(effect);
+
+    for (let row = 0; row < GRID_SIZE; row += 1) {
+      for (let col = 0; col < GRID_SIZE; col += 1) {
+        if (this.grid[row][col] === TERRAIN.FOREST) this.drawTerrainCell(col, row, TERRAIN.FOREST);
+      }
+    }
+    this.drawHud();
+  }
+
+  drawTerrainCell(col, row, terrain) {
+    if (terrain === TERRAIN.EMPTY) return;
+    const ctx = this.ctx;
+    const x = FIELD_X + col * CELL;
+    const y = FIELD_Y + row * CELL;
+    if (terrain === TERRAIN.BRICK) {
+      ctx.fillStyle = COLORS.orange;
+      ctx.fillRect(x, y, 8, 8);
+      ctx.fillStyle = COLORS.orangeLight;
+      ctx.fillRect(x, y, 8, 2);
+      ctx.fillRect(x, y + 4, 8, 1);
+      ctx.fillStyle = COLORS.black;
+      ctx.fillRect(x + 3, y, 1, 4);
+      ctx.fillRect(x + 6, y + 4, 1, 4);
+    } else if (terrain === TERRAIN.STEEL) {
+      ctx.fillStyle = COLORS.grayDark;
+      ctx.fillRect(x, y, 8, 8);
+      ctx.fillStyle = COLORS.white;
+      ctx.fillRect(x + 1, y + 1, 5, 1);
+      ctx.fillRect(x + 1, y + 1, 1, 5);
+      ctx.fillStyle = COLORS.gray;
+      ctx.fillRect(x + 2, y + 2, 5, 5);
+      ctx.fillStyle = COLORS.grayDark;
+      ctx.fillRect(x + 6, y + 2, 1, 5);
+      ctx.fillRect(x + 2, y + 6, 5, 1);
+    } else if (terrain === TERRAIN.WATER) {
+      ctx.fillStyle = COLORS.blue;
+      ctx.fillRect(x, y, 8, 8);
+      ctx.fillStyle = COLORS.blueLight;
+      const shift = (this.frame >> 4) % 2;
+      ctx.fillRect(x + (shift ? 0 : 2), y + 2, 5, 1);
+      ctx.fillRect(x + (shift ? 2 : 0), y + 6, 5, 1);
+    } else if (terrain === TERRAIN.FOREST) {
+      ctx.fillStyle = COLORS.green;
+      ctx.fillRect(x, y, 8, 8);
+      ctx.fillStyle = COLORS.greenLight;
+      ctx.fillRect(x + 1, y + 1, 2, 2);
+      ctx.fillRect(x + 5, y + 2, 2, 2);
+      ctx.fillRect(x + 3, y + 5, 2, 2);
+      ctx.fillStyle = "#004800";
+      ctx.fillRect(x, y + 4, 2, 2);
+      ctx.fillRect(x + 6, y + 6, 2, 2);
+    } else if (terrain === TERRAIN.ICE) {
+      ctx.fillStyle = "#b8d8f8";
+      ctx.fillRect(x, y, 8, 8);
+      ctx.fillStyle = COLORS.white;
+      ctx.fillRect(x + 1, y + 1, 5, 1);
+      ctx.fillRect(x + 4, y + 5, 3, 1);
+    }
+  }
+
+  drawTankSprite(tank, offsetField = true) {
+    const ctx = this.ctx;
+    const x = (offsetField ? FIELD_X : 0) + tank.x;
+    const y = (offsetField ? FIELD_Y : 0) + tank.y;
+
+    if (tank.spawnTimer > 0) {
+      const phase = Math.floor(tank.spawnTimer * 18) % 4;
+      ctx.strokeStyle = phase % 2 ? COLORS.white : COLORS.yellow;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(Math.round(x + 2 + phase), Math.round(y + 2 + phase), 12 - phase * 2, 12 - phase * 2);
+      ctx.fillStyle = COLORS.white;
+      ctx.fillRect(Math.round(x + 7), Math.round(y + 2), 2, 12);
+      ctx.fillRect(Math.round(x + 2), Math.round(y + 7), 12, 2);
+      return;
+    }
+
+    const isPlayer = tank.team === "player";
+    const primary = isPlayer ? COLORS.yellow : COLORS.gray;
+    const highlight = isPlayer ? COLORS.yellowLight : COLORS.white;
+    const dark = isPlayer ? "#a84800" : COLORS.grayDark;
+    const angle = [0, Math.PI / 2, Math.PI, -Math.PI / 2][tank.dir];
+
+    ctx.save();
+    ctx.translate(Math.round(x + 8), Math.round(y + 8));
+    ctx.rotate(angle);
+    ctx.fillStyle = dark;
+    ctx.fillRect(-7, -7, 4, 14);
+    ctx.fillRect(4, -7, 4, 14);
+    ctx.fillStyle = primary;
+    const trackShift = (this.frame >> 3) % 2;
+    for (let mark = -6 + trackShift * 2; mark < 7; mark += 4) {
+      ctx.fillRect(-6, mark, 2, 2);
+      ctx.fillRect(5, mark, 2, 2);
+    }
+    ctx.fillRect(-4, -5, 9, 11);
+    ctx.fillRect(-2, -8, 4, 6);
+    ctx.fillStyle = highlight;
+    ctx.fillRect(-2, -4, 3, 3);
+    ctx.fillRect(-3, 1, 2, 3);
+    ctx.fillStyle = COLORS.black;
+    ctx.fillRect(1, 2, 2, 2);
+    ctx.restore();
+
+    if (isPlayer && tank.shieldTimer > 0 && (this.frame >> 2) % 2 === 0) {
+      ctx.strokeStyle = COLORS.white;
+      ctx.strokeRect(Math.round(x), Math.round(y), 15, 15);
+      ctx.strokeStyle = COLORS.blueLight;
+      ctx.strokeRect(Math.round(x + 2), Math.round(y + 2), 11, 11);
+    }
+  }
+
+  drawBullet(bullet) {
+    const ctx = this.ctx;
+    const x = Math.round(FIELD_X + bullet.x);
+    const y = Math.round(FIELD_Y + bullet.y);
+    ctx.fillStyle = COLORS.white;
+    if (bullet.dir === DIR.UP || bullet.dir === DIR.DOWN) ctx.fillRect(x - 1, y - 2, 3, 5);
+    else ctx.fillRect(x - 2, y - 1, 5, 3);
+    ctx.fillStyle = COLORS.yellow;
+    ctx.fillRect(x, y, 1, 1);
+  }
+
+  drawEffect(effect) {
+    const ctx = this.ctx;
+    const progress = 1 - effect.timer / effect.duration;
+    const x = Math.round(FIELD_X + effect.x);
+    const y = Math.round(FIELD_Y + effect.y);
+    const radius = effect.size === "small" ? 3 + progress * 3 : 4 + progress * 10;
+    ctx.fillStyle = progress < 0.5 ? COLORS.white : COLORS.orange;
+    ctx.fillRect(Math.round(x - radius), y - 1, Math.round(radius * 2), 3);
+    ctx.fillRect(x - 1, Math.round(y - radius), 3, Math.round(radius * 2));
+    ctx.fillStyle = COLORS.yellow;
+    ctx.fillRect(Math.round(x - radius * 0.55), Math.round(y - radius * 0.55), Math.round(radius * 1.1), Math.round(radius * 1.1));
+  }
+
+  drawBase() {
+    const ctx = this.ctx;
+    const x = FIELD_X + 12 * CELL;
+    const y = FIELD_Y + 24 * CELL;
+    ctx.fillStyle = this.baseAlive ? COLORS.yellowLight : COLORS.grayDark;
+    ctx.fillRect(x, y, 16, 16);
+    ctx.fillStyle = COLORS.black;
+    if (this.baseAlive) {
+      ctx.fillRect(x + 2, y + 3, 3, 8);
+      ctx.fillRect(x + 11, y + 3, 3, 8);
+      ctx.fillRect(x + 5, y + 6, 6, 7);
+      ctx.fillRect(x + 7, y + 2, 2, 5);
+      ctx.fillStyle = COLORS.orange;
+      ctx.fillRect(x + 6, y + 12, 4, 2);
+    } else {
+      ctx.fillRect(x + 2, y + 3, 12, 3);
+      ctx.fillRect(x + 5, y + 1, 3, 13);
+      ctx.fillRect(x + 10, y + 8, 4, 3);
+    }
+  }
+
+  drawHud() {
+    const ctx = this.ctx;
+    const left = 224;
+    const totalRemaining = this.remainingToSpawn + this.enemies.filter((enemy) => !enemy.dead).length;
+    for (let index = 0; index < totalRemaining; index += 1) {
+      const x = left + 4 + (index % 2) * 10;
+      const y = 24 + Math.floor(index / 2) * 8;
+      ctx.fillStyle = COLORS.black;
+      ctx.fillRect(x + 2, y, 4, 7);
+      ctx.fillRect(x, y + 1, 2, 5);
+      ctx.fillRect(x + 6, y + 1, 2, 5);
+      ctx.fillRect(x + 3, y - 1, 2, 3);
+    }
+
+    this.drawText("IP", left + 4, 151, COLORS.black, 8, "left", true);
+    this.drawMiniTank(left + 4, 159, COLORS.black);
+    this.drawText(String(this.lives), left + 15, 168, COLORS.black, 8, "left", true);
+    this.drawFlag(left + 6, 183);
+    this.drawText(String(this.stage), left + 11, 207, COLORS.black, 8, "center", true);
+  }
+
+  drawMiniTank(x, y, color) {
+    const ctx = this.ctx;
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y + 1, 8, 6);
+    ctx.fillRect(x + 3, y - 1, 2, 4);
+    ctx.fillStyle = COLORS.border;
+    ctx.fillRect(x + 2, y + 2, 4, 3);
+  }
+
+  drawFlag(x, y) {
+    const ctx = this.ctx;
+    ctx.fillStyle = COLORS.black;
+    ctx.fillRect(x, y, 2, 17);
+    ctx.fillRect(x + 2, y + 1, 12, 8);
+    ctx.fillStyle = COLORS.border;
+    ctx.fillRect(x + 4, y + 3, 8, 4);
+    ctx.fillStyle = COLORS.black;
+    ctx.fillRect(x + 5, y + 4, 3, 2);
+  }
+
+  drawStageIntro() {
+    const ctx = this.ctx;
+    ctx.fillStyle = COLORS.border;
+    ctx.fillRect(FIELD_X, FIELD_Y, FIELD_SIZE, FIELD_SIZE);
+    this.drawText(`STAGE ${this.stage}`, FIELD_X + FIELD_SIZE / 2, 123, COLORS.black, 10, "center", true);
+  }
+
+  drawStageResult() {
+    const ctx = this.ctx;
+    ctx.fillStyle = "rgba(0,0,0,0.9)";
+    ctx.fillRect(FIELD_X + 26, FIELD_Y + 48, FIELD_SIZE - 52, 100);
+    this.drawText(`STAGE ${this.stage} CLEAR`, 112, 87, COLORS.yellowLight, 9, "center", true);
+    this.drawText(`${this.kills.reduce((sum, value) => sum + value, 0)} TANKS`, 112, 110, COLORS.white, 8, "center");
+    this.drawText(`${this.score} PTS`, 112, 132, COLORS.white, 8, "center");
+  }
+
+  drawPause() {
+    const ctx = this.ctx;
+    ctx.fillStyle = "rgba(0,0,0,0.78)";
+    ctx.fillRect(FIELD_X, FIELD_Y + 86, FIELD_SIZE, 36);
+    this.drawText("PAUSE", FIELD_X + FIELD_SIZE / 2, FIELD_Y + 108, COLORS.yellowLight, 11, "center", true);
+  }
+
+  drawGameOver() {
+    const ctx = this.ctx;
+    ctx.fillStyle = "rgba(0,0,0,0.78)";
+    ctx.fillRect(FIELD_X, FIELD_Y + 66, FIELD_SIZE, 77);
+    this.drawText("GAME OVER", FIELD_X + FIELD_SIZE / 2, FIELD_Y + 94, COLORS.red, 12, "center", true);
+    this.drawText(this.gameOverReason || "MISSION FAILED", FIELD_X + FIELD_SIZE / 2, FIELD_Y + 113, COLORS.white, 7, "center");
+    this.drawText("ENTER TO RETRY", FIELD_X + FIELD_SIZE / 2, FIELD_Y + 135, COLORS.gray, 7, "center");
+  }
+
+  drawText(value, x, y, color = COLORS.white, size = 8, align = "left", bold = false) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    ctx.textBaseline = "alphabetic";
+    ctx.font = `${bold ? "bold " : ""}${size}px monospace`;
+    ctx.fillText(value, Math.round(x), Math.round(y));
+    ctx.restore();
+  }
+
+  updateDomState(force) {
+    const snapshot = this.getSnapshot();
+    this.canvas.dataset.state = snapshot.state;
+    this.canvas.dataset.stage = String(snapshot.stage);
+    this.canvas.dataset.lives = String(snapshot.lives);
+    this.canvas.dataset.enemies = String(snapshot.remainingEnemies);
+    this.canvas.dataset.score = String(snapshot.score);
+
+    const stateDescriptions = {
+      title: "标题画面。按 Enter 开始。",
+      stageIntro: `第 ${this.stage} 关准备。`,
+      playing: `第 ${this.stage} 关，剩余 ${snapshot.remainingEnemies} 辆敌军，${this.lives} 条命，得分 ${this.score}。`,
+      paused: "游戏已暂停。",
+      stageResult: `第 ${this.stage} 关完成，得分 ${this.score}。`,
+      gameOver: `游戏结束：${this.gameOverReason || "任务失败"}。得分 ${this.score}。`,
+    };
+    const description = stateDescriptions[this.state];
+    if (force || description !== this.announcedState) {
+      statusNode.textContent = description;
+      this.announcedState = description;
+    }
+  }
+
+  getSnapshot() {
+    return {
+      state: this.state,
+      stage: this.stage,
+      score: this.score,
+      highScore: this.highScore,
+      lives: this.lives,
+      baseAlive: this.baseAlive,
+      remainingEnemies: this.remainingToSpawn + this.enemies.filter((enemy) => !enemy.dead).length,
+      enemiesOnField: this.enemies.filter((enemy) => !enemy.dead).length,
+      bullets: this.bullets.filter((bullet) => !bullet.dead).length,
+      player: {
+        alive: this.player.alive,
+        x: Math.round(this.player.x * 10) / 10,
+        y: Math.round(this.player.y * 10) / 10,
+        direction: this.player.dir,
+        power: this.player.power,
+        shield: Math.round(this.player.shieldTimer * 10) / 10,
+      },
+      terrain: {
+        bricks: countTerrain(this.grid, TERRAIN.BRICK),
+        steel: countTerrain(this.grid, TERRAIN.STEEL),
+        water: countTerrain(this.grid, TERRAIN.WATER),
+        forest: countTerrain(this.grid, TERRAIN.FOREST),
+        ice: countTerrain(this.grid, TERRAIN.ICE),
+      },
+    };
+  }
+}
+
+const game = new BattleCityGame(canvas);
+window.__battleCity = game;
+
+export { BattleCityGame };

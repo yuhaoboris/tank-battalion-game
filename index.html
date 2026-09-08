@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#090908" />
+    <meta name="description" content="浏览器里的经典像素坦克保卫战，支持键盘与平板触控。" />
+    <title>Battle City · 坦克大战</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23000'/%3E%3Cpath fill='%23f8b800' d='M5 4h6v5h10V4h6v24h-6v-5H11v5H5zm6 8h10v8H11z'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="cabinet" aria-label="坦克大战游戏机">
+      <header class="cabinet__top">
+        <div>
+          <p class="eyebrow">8-BIT DEFENSE SYSTEM</p>
+          <h1>BATTLE CITY</h1>
+        </div>
+        <div class="toolbar" aria-label="游戏选项">
+          <button id="sound-button" class="tool-button" type="button" aria-pressed="true">声音 ON</button>
+          <button id="pause-button" class="tool-button" type="button">暂停</button>
+          <button id="restart-button" class="tool-button" type="button">重开</button>
+        </div>
+      </header>
+
+      <section class="console" aria-label="游戏区域">
+        <div class="screen-frame">
+          <canvas
+            id="game"
+            width="256"
+            height="240"
+            tabindex="0"
+            role="application"
+            aria-label="坦克大战。方向键或 WASD 移动，空格或 J 发射，Enter 开始，P 暂停。"
+          ></canvas>
+          <div id="game-status" class="sr-only" aria-live="polite">标题画面</div>
+        </div>
+
+        <aside class="instructions">
+          <div>
+            <span class="instructions__number">01</span>
+            <p>摧毁 20 辆敌军坦克</p>
+          </div>
+          <div>
+            <span class="instructions__number">02</span>
+            <p>守住底部的鹰形基地</p>
+          </div>
+          <div class="key-help">
+            <kbd>↑↓←→</kbd><span>移动</span>
+            <kbd>SPACE</kbd><span>开火</span>
+            <kbd>P</kbd><span>暂停</span>
+          </div>
+        </aside>
+      </section>
+
+      <section id="touch-controls" class="touch-controls" aria-label="触控手柄">
+        <div class="dpad" aria-label="方向键">
+          <button class="dpad__button dpad__up" data-control="up" aria-label="向上">▲</button>
+          <button class="dpad__button dpad__left" data-control="left" aria-label="向左">◀</button>
+          <span class="dpad__center" aria-hidden="true"></span>
+          <button class="dpad__button dpad__right" data-control="right" aria-label="向右">▶</button>
+          <button class="dpad__button dpad__down" data-control="down" aria-label="向下">▼</button>
+        </div>
+        <div class="action-pad">
+          <button class="start-button" data-action="start">START</button>
+          <button class="fire-button" data-control="fire" aria-label="开火"><span>FIRE</span></button>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="./js/game.js"></script>
+  </body>
+</html>
