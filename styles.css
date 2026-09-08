@@ -266,6 +266,8 @@ kbd {
 
 @media (hover: none), (pointer: coarse) {
   body { align-items: start; }
+  .console { grid-template-columns: 1fr; }
+  .instructions { display: none; }
   .touch-controls { display: flex; }
   .key-help { display: none; }
   #game { width: min(100%, calc((100svh - 18rem) * 256 / 240)); max-height: calc(100svh - 18rem); }
@@ -280,13 +282,17 @@ kbd {
   #game { width: min(100%, calc((100svh - 15rem) * 256 / 240)); max-height: calc(100svh - 15rem); }
 }
 
-@media (max-height: 42rem) and (orientation: landscape) and (pointer: coarse) {
+@media (max-height: 60rem) and (orientation: landscape) and (pointer: coarse) {
   body { display: block; padding: 0.35rem max(0.5rem, env(safe-area-inset-right)) 0.35rem max(0.5rem, env(safe-area-inset-left)); }
   .cabinet { display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.72fr); align-items: center; gap: 1rem; height: calc(100svh - 0.7rem); }
   .cabinet__top { display: none; }
   .console { display: block; padding: 0.4rem; }
   .screen-frame { padding: 0.3rem; }
-  #game { width: auto; height: calc(100svh - 1.5rem); max-height: none; }
+  #game {
+    width: min(100%, calc((100svh - 1.5rem) * 256 / 240));
+    height: auto;
+    max-height: calc(100svh - 1.5rem);
+  }
   .touch-controls { display: flex; margin: 0; width: 100%; }
   :root { --control-size: clamp(3rem, 12vh, 4rem); }
 }
