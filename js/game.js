@@ -174,6 +174,10 @@ class BattleCityGame {
       if (document.hidden && this.state === "playing") this.togglePause();
     });
 
+    // Touch browsers may grant audio playback only on release.
+    window.addEventListener("pointerup", () => {
+      if (this.audio.context && this.audio.context.state !== "running") void this.audio.unlock();
+    });
     this.canvas.addEventListener("pointerdown", () => {
       void this.audio.unlock();
       this.canvas.focus({ preventScroll: true });
@@ -207,6 +211,7 @@ class BattleCityGame {
       this.soundEnabled = !this.soundEnabled;
       void this.audio.unlock();
       this.audio.setEnabled(this.soundEnabled);
+      if (this.soundEnabled) this.audio.play("pause");
       event.currentTarget.textContent = `声音 ${this.soundEnabled ? "ON" : "OFF"}`;
       event.currentTarget.setAttribute("aria-pressed", String(this.soundEnabled));
     });
@@ -242,6 +247,7 @@ class BattleCityGame {
 
   togglePause() {
     if (this.state === "paused") {
+      void this.audio.unlock();
       this.state = this.stateBeforePause;
       this.lastTime = performance.now();
       this.audio.play("pause");
@@ -771,6 +777,7 @@ class BattleCityGame {
     }
     enemy.hp -= 1;
     if (enemy.hp > 0) {
+      this.audio.play("steel");
       this.addImpact(enemy.x + 8, enemy.y + 8, "small");
       return;
     }

@@ -1,9 +1,14 @@
+const MASTER_VOLUME = 0.42;
+const SAMPLES = ["engine", "shoot", "brick", "steel", "explosion", "base"];
+
 export class RetroAudio {
   constructor() {
     this.enabled = true;
     this.context = null;
     this.master = null;
-    this.engineOscillator = null;
+    this.samples = new Map();
+    this.engine = null;
+    this.moving = null;
     this.engineGain = null;
   }
 
@@ -13,43 +18,79 @@ export class RetroAudio {
       if (!AudioContext) return false;
       this.context = new AudioContext();
       this.master = this.context.createGain();
-      this.master.gain.value = this.enabled ? 0.16 : 0;
+      this.master.gain.value = this.enabled ? MASTER_VOLUME : 0;
       this.master.connect(this.context.destination);
-      this.createEngine();
+      for (const name of SAMPLES) void this.loadSample(name);
     }
-    if (this.context.state === "suspended") await this.context.resume();
-    return true;
+    if (["suspended", "interrupted"].includes(this.context.state)) {
+      try {
+        await this.context.resume();
+      } catch {
+        return false;
+      }
+    }
+    return this.context.state === "running";
   }
 
-  createEngine() {
-    if (!this.context || this.engineOscillator) return;
-    this.engineOscillator = this.context.createOscillator();
-    this.engineGain = this.context.createGain();
-    this.engineOscillator.type = "square";
-    this.engineOscillator.frequency.value = 46;
-    this.engineGain.gain.value = 0;
-    this.engineOscillator.connect(this.engineGain);
-    this.engineGain.connect(this.master);
-    this.engineOscillator.start();
+  async loadSample(name) {
+    try {
+      const response = await fetch(new URL(`../assets/audio/${name}.wav`, import.meta.url));
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const buffer = await this.context.decodeAudioData(await response.arrayBuffer());
+      this.samples.set(name, buffer);
+      if (name === "engine" && this.engine) {
+        this.engine.stop();
+        this.engine = null;
+        this.setEngine(this.moving);
+      }
+    } catch (error) {
+      console.warn(`Using synthesized audio for ${name}`, error);
+    }
+  }
+
+  sampleSource(buffer) {
+    const source = this.context.createBufferSource();
+    source.buffer = buffer;
+    return source;
   }
 
   setEnabled(enabled) {
     this.enabled = enabled;
+    if (!enabled) this.stopEngine();
     if (this.context && this.master) {
-      this.master.gain.setTargetAtTime(enabled ? 0.16 : 0, this.context.currentTime, 0.015);
+      this.master.gain.setTargetAtTime(enabled ? MASTER_VOLUME : 0, this.context.currentTime, 0.015);
     }
   }
 
   setEngine(active) {
-    if (!this.context || !this.engineGain || !this.enabled) return;
+    if (!this.context || !this.enabled || (this.engine && this.moving === active)) return;
+    const buffer = this.samples.get("engine");
+    if (!this.engine) {
+      if (!this.engineGain) {
+        this.engineGain = this.context.createGain();
+        this.engineGain.gain.value = 0;
+        this.engineGain.connect(this.master);
+      }
+      this.engine = buffer ? this.sampleSource(buffer) : this.context.createOscillator();
+      if (buffer) this.engine.loop = true;
+      else this.engine.type = "square";
+      this.engine.connect(this.engineGain);
+      this.engine.start();
+    }
+    this.moving = active;
     const now = this.context.currentTime;
-    this.engineOscillator.frequency.setTargetAtTime(active ? 74 : 47, now, 0.035);
-    this.engineGain.gain.setTargetAtTime(active ? 0.065 : 0.025, now, 0.025);
+    const pitch = buffer ? this.engine.playbackRate : this.engine.frequency;
+    pitch.setTargetAtTime((active ? 1.4 : 1) * (buffer ? 1 : 80), now, 0.035);
+    this.engineGain.gain.setTargetAtTime(active ? 0.19 : 0.09, now, 0.025);
   }
 
   stopEngine() {
-    if (!this.context || !this.engineGain) return;
-    this.engineGain.gain.setTargetAtTime(0, this.context.currentTime, 0.025);
+    if (!this.engine) return;
+    const now = this.context.currentTime;
+    this.engineGain.gain.setTargetAtTime(0, now, 0.01);
+    this.engine.stop(now + 0.05);
+    this.engine = null;
+    this.moving = null;
   }
 
   tone(frequency, duration, options = {}) {
@@ -68,7 +109,8 @@ export class RetroAudio {
     oscillator.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), start + duration);
     gain.gain.setValueAtTime(0.0001, start);
     gain.gain.exponentialRampToValueAtTime(volume, start + Math.min(0.008, duration / 3));
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    gain.gain.exponentialRampToValueAtTime(0.01, start + duration);
+    gain.gain.linearRampToValueAtTime(0, start + duration + 0.01);
     oscillator.connect(gain);
     gain.connect(this.master);
     oscillator.start(start);
@@ -76,7 +118,14 @@ export class RetroAudio {
   }
 
   play(name) {
-    if (!this.enabled) return;
+    if (!this.enabled || !this.context) return;
+    const buffer = this.samples.get(name);
+    if (buffer) {
+      const source = this.sampleSource(buffer);
+      source.connect(this.master);
+      source.start();
+      return;
+    }
     if (name === "shoot") {
       this.tone(310, 0.07, { slideTo: 105, volume: 0.28 });
     } else if (name === "brick") {

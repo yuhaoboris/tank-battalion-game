@@ -34,7 +34,7 @@ PC：
 - 砖墙逐格破坏、满级炮弹破坏钢墙、水面阻车不阻弹、树林遮挡、冰面惯性
 - 炮弹互相抵消；玩家和敌军都能打坏砖墙，玩家也能误毁自己的基地
 - 三条命、出生保护、20,000 分奖励生命、逐关结算、浏览器本地最高分
-- 原创 Canvas 像素绘制与 Web Audio 8-bit 合成音效，不依赖图片或音频素材
+- 原创 Canvas 像素绘制，Web Audio 播放本地 WAV 音效与合成提示音。首次点击或按键后启用声音，音效文件加载失败时自动使用合成音
 
 ## 验证
 
@@ -46,6 +46,6 @@ npm test
 
 ## 版权说明
 
-这是非商业的学习型致敬项目，与 Bandai Namco Entertainment 无关联。`Battle City` 的原始游戏、名称和相关知识产权归其权利人所有。本项目的图形与声音由代码实时生成，没有包含原 ROM、CHR 图块或原始音频。
+这是非商业的学习型致敬项目，与 Bandai Namco Entertainment 无关联。`Battle City` 的原始游戏、名称和相关知识产权归其权利人所有。本项目使用原创图形与音效，没有包含原 ROM、CHR 图块或原始音频。
 
 关卡和敌军表的核对参考了 MIT 许可的 [vgrichina/battlecity](https://github.com/vgrichina/battlecity) 逆向工程文档；玩法规则还参考了公开的 Battle City 游戏资料。
