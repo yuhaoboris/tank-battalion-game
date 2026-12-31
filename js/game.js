@@ -26,6 +26,12 @@ import { drawPixelText } from "./pixel-font.js";
 const canvas = document.querySelector("#game");
 const statusNode = document.querySelector("#game-status");
 
+const DIFFICULTIES = {
+  easy:   { speed: 1,    fireInterval: 1,   spawnInterval: 1.45 },
+  medium: { speed: 1.15, fireInterval: 0.8, spawnInterval: 1.2 },
+  hard:   { speed: 1.3,  fireInterval: 0.6, spawnInterval: 0.95 },
+};
+
 const KEY_CONTROLS = new Map([
   ["ArrowUp", "up"], ["KeyW", "up"],
   ["ArrowRight", "right"], ["KeyD", "right"],
@@ -64,6 +70,9 @@ class BattleCityGame {
     this.ctx = target.getContext("2d", { alpha: false });
     this.ctx.imageSmoothingEnabled = false;
     this.state = "title";
+    this.difficulty = "easy";
+    this.difficultyMenu = document.querySelector(".difficulty");
+    this.difficultyButtons = [...this.difficultyMenu.querySelectorAll("button")];
     this.stateBeforePause = "playing";
     this.stateTimer = 0;
     this.gameOverTimer = 0;
@@ -142,7 +151,15 @@ class BattleCityGame {
   }
 
   bindInput() {
+    for (const button of this.difficultyButtons) {
+      button.addEventListener("click", () => this.selectDifficulty(button));
+    }
     window.addEventListener("keydown", (event) => {
+      if (event.repeat && !this.difficultyMenu.hidden && KEY_CONTROLS.has(event.code)) {
+        event.preventDefault();
+        return;
+      }
+      if (event.code === "Space" && this.difficultyButtons.includes(event.target)) return;
       void this.audio.unlock();
       const control = KEY_CONTROLS.get(event.code);
       if (control) {
@@ -163,6 +180,7 @@ class BattleCityGame {
     });
 
     window.addEventListener("keyup", (event) => {
+      if (event.code === "Space" && this.difficultyButtons.includes(event.target)) return;
       const control = KEY_CONTROLS.get(event.code);
       if (control) {
         event.preventDefault();
@@ -218,7 +236,26 @@ class BattleCityGame {
     });
   }
 
+  selectDifficulty(button) {
+    if (this.difficultyMenu.hidden) return;
+    this.difficulty = button.dataset.difficulty;
+    for (const option of this.difficultyButtons) {
+      option.setAttribute("aria-pressed", String(option === button));
+    }
+    if (this.difficultyMenu.contains(document.activeElement)) button.focus({ preventScroll: true });
+    void this.audio.unlock();
+    this.audio.play("tally");
+    this.updateDomState(true);
+  }
+
   setControl(control, active) {
+    if (active && !this.difficultyMenu.hidden && CONTROL_DIR.has(control)) {
+      const buttons = this.difficultyButtons;
+      const index = buttons.findIndex(button => button.dataset.difficulty === this.difficulty);
+      const step = control === "left" || control === "up" ? -1 : 1;
+      this.selectDifficulty(buttons[(index + step + buttons.length) % buttons.length]);
+      return;
+    }
     if (active) {
       if (control === "fire" && !this.controls.has(control) && this.state === "playing") {
         this.player.fireBufferedUntil = performance.now() + 60;
@@ -529,6 +566,7 @@ class BattleCityGame {
       const sequenceIndex = this.enemySequence;
       const type = this.enemyQueue[sequenceIndex] || "basic";
       const spec = ENEMY_SPECS[type];
+      const difficulty = DIFFICULTIES[this.difficulty];
       const enemy = {
         id: `enemy-${this.enemySequence}`,
         team: "enemy",
@@ -537,7 +575,7 @@ class BattleCityGame {
         x,
         y: 0,
         dir: DIR.DOWN,
-        speed: spec.speed,
+        speed: spec.speed * difficulty.speed,
         alive: true,
         dead: false,
         hp: spec.hp,
@@ -547,7 +585,7 @@ class BattleCityGame {
         powerUpCarrier: POWER_UP_CARRIER_INDICES.includes(sequenceIndex),
         spawnTimer: 0.72,
         shieldTimer: 0,
-        fireCooldown: 0.8 + this.random(),
+        fireCooldown: (0.8 + this.random()) * difficulty.fireInterval,
         aiTimer: 0.5 + this.random(),
         power: 0,
       };
@@ -555,7 +593,7 @@ class BattleCityGame {
       this.enemySequence += 1;
       this.remainingToSpawn -= 1;
       this.spawnCursor = (index + 1) % spawnColumns.length;
-      this.spawnCooldown = 1.45;
+      this.spawnCooldown = difficulty.spawnInterval;
       return true;
     }
     return false;
@@ -586,7 +624,7 @@ class BattleCityGame {
 
       if (enemy.fireCooldown <= 0) {
         this.fire(enemy);
-        enemy.fireCooldown = 0.9 + this.random() * 1.45;
+        enemy.fireCooldown = (0.9 + this.random() * 1.45) * DIFFICULTIES[this.difficulty].fireInterval;
       }
     }
   }
@@ -874,9 +912,9 @@ class BattleCityGame {
     this.drawText("BATTLE", 128, 64, COLORS.cream, 25, "center", true);
     this.drawText("CITY", 128, 86, COLORS.cream, 25, "center", true);
 
-    this.drawTankSprite({ x: 62, y: 119, dir: DIR.RIGHT, team: "player", spawnTimer: 0, power: 0 }, false);
-    this.drawText("1 PLAYER", 96, 132, COLORS.white, 9, "left");
-    this.drawText("PRESS ENTER", 128, 159, this.frame % 60 < 42 ? COLORS.yellowLight : COLORS.black, 8, "center");
+    const touch = window.matchMedia("(pointer: coarse)").matches;
+    this.drawTankSprite({ x: 66, y: 163, dir: DIR.RIGHT, team: "player", spawnTimer: 0, power: 0 }, false);
+    this.drawText(touch ? "PRESS START" : "PRESS ENTER", 139, 175, COLORS.yellowLight, 8, "center");
     this.drawText("© 1985 STYLE / HTML5", 128, 211, COLORS.gray, 7, "center");
   }
 
@@ -1260,7 +1298,7 @@ class BattleCityGame {
     if (rise >= 1) {
       this.drawText(this.gameOverReason || "MISSION FAILED", FIELD_X + FIELD_SIZE / 2, FIELD_Y + 117, COLORS.white, 7, "center");
       if ((this.frame >> 5) % 2 === 0) {
-        this.drawText("ENTER TO RETRY", FIELD_X + FIELD_SIZE / 2, FIELD_Y + 137, COLORS.gray, 7, "center");
+        this.drawText(window.matchMedia("(pointer: coarse)").matches ? "START TO RETRY" : "ENTER TO RETRY", FIELD_X + FIELD_SIZE / 2, FIELD_Y + 137, COLORS.gray, 7, "center");
       }
     }
   }
@@ -1279,6 +1317,7 @@ class BattleCityGame {
 
   updateDomState(force) {
     const snapshot = this.getSnapshot();
+    this.difficultyMenu.hidden = !["title", "gameOver"].includes(this.state);
     this.canvas.dataset.state = snapshot.state;
     this.canvas.dataset.stage = String(snapshot.stage);
     this.canvas.dataset.lives = String(snapshot.lives);
@@ -1286,7 +1325,7 @@ class BattleCityGame {
     this.canvas.dataset.score = String(snapshot.score);
 
     const stateDescriptions = {
-      title: "标题画面。按 Enter 开始。",
+      title: "标题画面。左右键选择难度，按 Enter 开始。",
       stageIntro: `第 ${this.stage} 关准备。`,
       playing: `第 ${this.stage} 关，剩余 ${snapshot.remainingEnemies} 辆敌军，${this.lives} 条命，得分 ${this.score}。`,
       paused: "游戏已暂停。",
@@ -1303,6 +1342,7 @@ class BattleCityGame {
   getSnapshot() {
     return {
       state: this.state,
+      difficulty: this.difficulty,
       stage: this.stage,
       score: this.score,
       highScore: this.highScore,

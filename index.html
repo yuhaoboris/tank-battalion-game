@@ -25,14 +25,22 @@
 
       <section class="console" aria-label="游戏区域">
         <div class="screen-frame">
-          <canvas
-            id="game"
-            width="256"
-            height="240"
-            tabindex="0"
-            role="application"
-            aria-label="坦克大战。方向键或 WASD 移动，空格或 J 发射，Enter 开始，P 暂停。"
-          ></canvas>
+          <div class="screen-content">
+            <canvas
+              id="game"
+              width="256"
+              height="240"
+              tabindex="0"
+              role="application"
+              aria-label="坦克大战。方向键或 WASD 移动，空格或 J 发射，Enter 开始，P 暂停。"
+            ></canvas>
+            <div class="difficulty" role="group" aria-label="选择难度">
+              <div class="difficulty__hint">◀　选择难度　▶</div>
+              <button type="button" data-difficulty="easy" aria-pressed="true">简单</button>
+              <button type="button" data-difficulty="medium" aria-pressed="false">中等</button>
+              <button type="button" data-difficulty="hard" aria-pressed="false">困难</button>
+            </div>
+          </div>
           <div id="game-status" class="sr-only" aria-live="polite">标题画面</div>
         </div>
 
