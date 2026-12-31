@@ -23,9 +23,6 @@ import { countTerrain, expandLevel, installBaseWall } from "./levels.js";
 import { RetroAudio } from "./audio.js";
 import { drawPixelText } from "./pixel-font.js";
 
-const canvas = document.querySelector("#game");
-const statusNode = document.querySelector("#game-status");
-
 const DIFFICULTIES = {
   easy:   { speed: 1,    fireInterval: 1,   spawnInterval: 1.45 },
   medium: { speed: 1.15, fireInterval: 0.8, spawnInterval: 1.2 },
@@ -67,6 +64,7 @@ function seededRandom(seed) {
 class BattleCityGame {
   constructor(target) {
     this.canvas = target;
+    this.statusNode = document.querySelector("#game-status");
     this.ctx = target.getContext("2d", { alpha: false });
     this.ctx.imageSmoothingEnabled = false;
     this.state = "title";
@@ -652,13 +650,7 @@ class BattleCityGame {
     if (tank.spawnTimer > 0 || !tank.alive) return false;
     if (tank.dir !== direction) {
       tank.dir = direction;
-      if (direction === DIR.UP || direction === DIR.DOWN) {
-        const target = Math.round(tank.x / CELL) * CELL;
-        if (Math.abs(target - tank.x) <= 3.5) tank.x = target;
-      } else {
-        const target = Math.round(tank.y / CELL) * CELL;
-        if (Math.abs(target - tank.y) <= 3.5) tank.y = target;
-      }
+      this.snapTank(tank, 3.5);
     }
 
     const vector = VECTORS[direction];
@@ -676,14 +668,13 @@ class BattleCityGame {
     return moved;
   }
 
-  snapTank(tank) {
-    const epsilon = 0.55;
-    if (tank.dir === DIR.UP || tank.dir === DIR.DOWN) {
-      const target = Math.round(tank.x / CELL) * CELL;
-      if (Math.abs(target - tank.x) < epsilon) tank.x = target;
-    } else {
-      const target = Math.round(tank.y / CELL) * CELL;
-      if (Math.abs(target - tank.y) < epsilon) tank.y = target;
+  snapTank(tank, tolerance = 0.55) {
+    const vertical = tank.dir === DIR.UP || tank.dir === DIR.DOWN;
+    const axis = vertical ? "x" : "y";
+    const target = Math.round(tank[axis] / CELL) * CELL;
+    if (target === tank[axis] || Math.abs(target - tank[axis]) > tolerance) return;
+    if (this.canTankOccupy(tank, vertical ? target : tank.x, vertical ? tank.y : target)) {
+      tank[axis] = target;
     }
   }
 
@@ -705,7 +696,11 @@ class BattleCityGame {
     const tanks = [this.player, ...this.enemies];
     for (const other of tanks) {
       if (other === tank || !other?.alive || other.dead || other.spawnTimer > 0) continue;
-      if (overlap(rect, this.tankRect(other))) return false;
+      if (!overlap(rect, this.tankRect(other))) continue;
+      // A spawn or respawn can leave tanks overlapping. Only allow steps away.
+      const awayX = x !== tank.x && (x - tank.x) * (tank.x - other.x) >= 0;
+      const awayY = y !== tank.y && (y - tank.y) * (tank.y - other.y) >= 0;
+      if (!awayX && !awayY) return false;
     }
     return true;
   }
@@ -1334,7 +1329,7 @@ class BattleCityGame {
     };
     const description = stateDescriptions[this.state];
     if (force || description !== this.announcedState) {
-      statusNode.textContent = description;
+      this.statusNode.textContent = description;
       this.announcedState = description;
     }
   }
@@ -1388,8 +1383,5 @@ class BattleCityGame {
     };
   }
 }
-
-const game = new BattleCityGame(canvas);
-window.__battleCity = game;
 
 export { BattleCityGame };
