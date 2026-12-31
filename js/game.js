@@ -117,6 +117,7 @@ class BattleCityGame {
       respawnTimer: 0,
       shieldTimer: 3,
       fireCooldown: 0,
+      fireBufferedUntil: 0,
       power,
       sliding: false,
       slideTimer: 0,
@@ -219,6 +220,9 @@ class BattleCityGame {
 
   setControl(control, active) {
     if (active) {
+      if (control === "fire" && !this.controls.has(control) && this.state === "playing") {
+        this.player.fireBufferedUntil = performance.now() + 60;
+      }
       this.controls.add(control);
       if (control !== "fire") {
         this.controlOrder = this.controlOrder.filter((item) => item !== control);
@@ -231,6 +235,7 @@ class BattleCityGame {
   }
 
   clearControls() {
+    this.player.fireBufferedUntil = 0;
     this.controls.clear();
     this.controlOrder.length = 0;
     document.querySelectorAll(".is-active").forEach((node) => node.classList.remove("is-active"));
@@ -398,7 +403,9 @@ class BattleCityGame {
       this.snapTank(player);
     }
 
-    if (this.controls.has("fire")) this.fire(player);
+    if (this.controls.has("fire") || player.fireBufferedUntil > performance.now()) {
+      if (this.fire(player)) player.fireBufferedUntil = 0;
+    }
   }
 
   isTankOnIce(tank) {
@@ -686,11 +693,11 @@ class BattleCityGame {
       x: tank.x + 8 + vector.x * 10,
       y: tank.y + 8 + vector.y * 10,
       dir: tank.dir,
-      speed: tank.team === "player" ? (tank.power >= 1 ? 190 : 135) : tank.bulletSpeed,
+      speed: tank.team === "player" ? (tank.power >= 1 ? 210 : 150) : tank.bulletSpeed,
       power: tank.power,
       dead: false,
     });
-    tank.fireCooldown = tank.team === "player" ? 0.2 : 0.35;
+    tank.fireCooldown = tank.team === "player" ? 0.18 : 0.35;
     if (tank.team === "player") this.audio.play("shoot");
     return true;
   }
